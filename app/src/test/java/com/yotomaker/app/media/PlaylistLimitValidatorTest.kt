@@ -73,26 +73,32 @@ class PlaylistLimitValidatorTest {
     }
 
     @Test
-    fun `validate rejects unsupported format like flac or ogg`() {
-        val flacTrack = TrackDraftEntity(
+    fun `validate accepts opus ogg wav flac and rejects unsupported formats like wma or m4b`() {
+        val opusTrack = TrackDraftEntity(
             position = 0,
-            title = "Високо качество",
+            title = "Приказка на български",
             sourceType = TrackSourceType.LOCAL_FILE,
-            mimeType = "flac",
+            mimeType = "opus",
             durationSec = 120,
             fileSizeBytes = 1_000_000L,
         )
         val oggResult = validator.validateSingleAudio("ogg", 60, 100_000L)
         val wavResult = validator.validateSingleAudio("wav", 60, 100_000L)
+        val flacResult = validator.validateSingleAudio("flac", 60, 100_000L)
+        val wmaResult = validator.validateSingleAudio("wma", 60, 100_000L)
         val m4bResult = validator.validateSingleAudio("m4b", 60, 100_000L)
+        val mimeOpus = validator.validateSingleAudio("audio/opus", 60, 100_000L)
         val mimeWithParams = validator.validateSingleAudio("audio/mpeg; charset=utf-8", 60, 100_000L)
 
-        assertTrue(validator.validate("FLAC", listOf(flacTrack)).isFailure)
-        assertTrue(oggResult.isFailure)
-        assertTrue(wavResult.isFailure)
-        assertTrue(m4bResult.isFailure)
+        assertTrue(validator.validate("OPUS", listOf(opusTrack)).isSuccess)
+        assertTrue(oggResult.isSuccess)
+        assertTrue(wavResult.isSuccess)
+        assertTrue(flacResult.isSuccess)
+        assertTrue(mimeOpus.isSuccess)
         assertTrue(mimeWithParams.isSuccess)
-        assertTrue(oggResult.exceptionOrNull()?.message.orEmpty().contains(".mp3"))
+        assertTrue(wmaResult.isFailure)
+        assertTrue(m4bResult.isFailure)
+        assertTrue(wmaResult.exceptionOrNull()?.message.orEmpty().contains(".opus"))
     }
 
     @Test

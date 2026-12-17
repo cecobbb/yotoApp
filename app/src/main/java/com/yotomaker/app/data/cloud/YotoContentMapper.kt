@@ -137,12 +137,20 @@ object YotoContentMapper {
             mime == "mp3" || mime.contains("mpeg") -> return "mp3"
             mime == "m4a" || mime.contains("mp4") -> return "m4a"
             mime == "aac" || mime.contains("aac") -> return "aac"
+            mime == "opus" || mime.contains("opus") -> return "opus"
+            mime == "ogg" || mime.contains("ogg") -> return "ogg"
+            mime == "wav" || mime.contains("wav") -> return "wav"
+            mime == "flac" || mime.contains("flac") -> return "flac"
         }
         val cleanPath = pathOrUrl.orEmpty().substringBefore('?').lowercase(Locale.US)
         return when {
             cleanPath.endsWith(".mp3") -> "mp3"
             cleanPath.endsWith(".m4a") -> "m4a"
             cleanPath.endsWith(".aac") -> "aac"
+            cleanPath.endsWith(".opus") -> "opus"
+            cleanPath.endsWith(".ogg") || cleanPath.endsWith(".oga") -> "ogg"
+            cleanPath.endsWith(".wav") -> "wav"
+            cleanPath.endsWith(".flac") -> "flac"
             else -> null
         }
     }

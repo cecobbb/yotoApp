@@ -177,6 +177,10 @@ class LocalAudioInspector(
         "mp3" -> "audio/mpeg"
         "m4a" -> "audio/mp4"
         "aac" -> "audio/aac"
+        "opus" -> "audio/opus"
+        "ogg" -> "audio/ogg"
+        "wav" -> "audio/wav"
+        "flac" -> "audio/flac"
         else -> fallback.ifBlank { "audio/mpeg" }
     }
 
