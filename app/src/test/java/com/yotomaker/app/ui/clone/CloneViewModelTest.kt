@@ -152,7 +152,7 @@ class CloneViewModelTest {
             setUserMemory(codec.encodeToUserMemory(bridgeUri).getOrThrow())
         }
         val blankCard = FakeNfcTagTransport(
-            uid = byteArrayOf(0x04, 0x70, 0x80, 0x90.toByte(), 0xA0.toByte(), 0xB0.toByte(), 0xC0.toByte()),
+            uid = byteArrayOf(0x04, 0x70, 0x80.toByte(), 0x90.toByte(), 0xA0.toByte(), 0xB0.toByte(), 0xC0.toByte()),
         )
 
         tagSource.emitTag(bridgeCard)
