@@ -6,10 +6,8 @@ import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -31,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -57,6 +55,8 @@ import androidx.navigation.compose.rememberNavController
 import com.yotomaker.app.AppContainer
 import com.yotomaker.app.ui.clone.CloneScreen
 import com.yotomaker.app.ui.clone.CloneViewModel
+import com.yotomaker.app.ui.create.CreatePlaylistScreen
+import com.yotomaker.app.ui.create.CreatePlaylistViewModel
 import com.yotomaker.app.ui.inspector.InspectorScreen
 import com.yotomaker.app.ui.inspector.InspectorViewModel
 import com.yotomaker.app.ui.settings.SettingsSheet
@@ -92,7 +92,27 @@ fun YotoNavHost(
 ) {
     val cloneViewModel: CloneViewModel = viewModel(factory = CloneViewModel.factory(container))
     val vaultViewModel: VaultViewModel = viewModel(factory = VaultViewModel.factory(container))
+    val createPlaylistViewModel: CreatePlaylistViewModel = viewModel(
+        factory = CreatePlaylistViewModel.factory(container),
+    )
     val inspectorViewModel: InspectorViewModel = viewModel(factory = InspectorViewModel.factory(container))
+
+    val pendingSharedUris by container.pendingSharedAudioUris.collectAsState()
+    LaunchedEffect(pendingSharedUris) {
+        if (pendingSharedUris.isNotEmpty()) {
+            val consumed = container.consumeSharedAudioUris()
+            if (consumed.isNotEmpty()) {
+                createPlaylistViewModel.addLocalFiles(consumed)
+                navController.navigate(MainTab.CREATE.route) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+        }
+    }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -165,7 +185,22 @@ fun YotoNavHost(
                     VaultScreen(viewModel = vaultViewModel)
                 }
                 composable(MainTab.CREATE.route) {
-                    CreatePhase2Placeholder()
+                    CreatePlaylistScreen(
+                        viewModel = createPlaylistViewModel,
+                        voiceRecorderManager = container.voiceRecorderManager,
+                        radioValidator = container.radioStreamValidator,
+                        onOpenSettings = { showSettingsSheet = true },
+                        onNavigateToClone = { title, cardId ->
+                            cloneViewModel.preparePrefill(title, cardId)
+                            navController.navigate(MainTab.CLONE.route) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                    )
                 }
                 composable(MainTab.INSPECTOR.route) {
                     InspectorScreen(
@@ -270,36 +305,5 @@ private fun YotoBottomNavigationBar(navController: NavHostController) {
                 },
             )
         }
-    }
-}
-
-@Composable
-private fun CreatePhase2Placeholder() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            imageVector = MainTab.CREATE.icon(),
-            contentDescription = null,
-            modifier = Modifier.size(48.dp),
-            tint = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = MainTab.CREATE.label,
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Създаване и качване на Yoto плейлисти — идва във Фаза 2",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
     }
 }
