@@ -1,9 +1,14 @@
 package com.yotomaker.app.ui.navigation
 
+import android.app.Activity
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -12,20 +17,36 @@ import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -34,6 +55,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.yotomaker.app.AppContainer
+import com.yotomaker.app.ui.clone.CloneScreen
+import com.yotomaker.app.ui.clone.CloneViewModel
+import com.yotomaker.app.ui.inspector.InspectorScreen
+import com.yotomaker.app.ui.inspector.InspectorViewModel
+import com.yotomaker.app.ui.vault.VaultScreen
+import com.yotomaker.app.ui.vault.VaultViewModel
 
 enum class MainTab(
     val route: String,
@@ -53,58 +80,145 @@ private fun MainTab.icon(): ImageVector = when (this) {
 }
 
 /**
- * Material 3 bottom-navigation shell hosting the four main Yoto Maker sections.
+ * Material 3 bottom-navigation shell hosting the four main Yoto Maker sections,
+ * shared NFC availability banner, and single-active-tab NFC dispatch gating.
  */
 @Composable
 fun YotoNavHost(
     container: AppContainer,
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController(),
-    cloneContent: @Composable () -> Unit = {
-        DefaultTabPlaceholder(
-            tab = MainTab.CLONE,
-            description = if (container.nfcReaderController.nfcAvailable) {
-                "Допрете Yoto карта, за да я прочетете и копирате."
-            } else {
-                "NFC не е наличен на това устройство."
-            },
-        )
-    },
-    vaultContent: @Composable () -> Unit = {
-        DefaultTabPlaceholder(
-            tab = MainTab.VAULT,
-            description = "Запазени Yoto карти в локалната библиотека.",
-        )
-    },
-    inspectorContent: @Composable () -> Unit = {
-        DefaultTabPlaceholder(
-            tab = MainTab.INSPECTOR,
-            description = "Диагностика на NFC чипа (MF0UL11 / 48B).",
-        )
-    },
 ) {
+    val cloneViewModel: CloneViewModel = viewModel(factory = CloneViewModel.factory(container))
+    val vaultViewModel: VaultViewModel = viewModel(factory = VaultViewModel.factory(container))
+    val inspectorViewModel: InspectorViewModel = viewModel(factory = InspectorViewModel.factory(container))
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    LaunchedEffect(currentRoute) {
+        cloneViewModel.setActive(currentRoute == MainTab.CLONE.route)
+        vaultViewModel.setActive(currentRoute == MainTab.VAULT.route)
+        inspectorViewModel.setActive(currentRoute == MainTab.INSPECTOR.route)
+    }
+
+    val context = LocalContext.current
+    val lifecycleOwner = context as? LifecycleOwner
+    val nfcAvailable = container.nfcReaderController.nfcAvailable
+    var nfcEnabled by remember { mutableStateOf(container.nfcReaderController.nfcEnabled) }
+
+    DisposableEffect(lifecycleOwner, container) {
+        if (lifecycleOwner == null) return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                nfcEnabled = container.nfcReaderController.nfcEnabled
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     Scaffold(
         modifier = modifier,
         bottomBar = {
             YotoBottomNavigationBar(navController = navController)
         },
     ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = MainTab.CLONE.route,
-            modifier = Modifier.padding(innerPadding),
+        Column(
+            modifier = Modifier
+                .padding(innerPadding)
+                .fillMaxSize(),
         ) {
-            composable(MainTab.CLONE.route) {
-                cloneContent()
+            if (!nfcAvailable) {
+                NfcStatusBanner(
+                    message = "Устройството няма NFC хардуер.",
+                    showSettingsButton = false,
+                    onOpenSettings = {},
+                )
+            } else if (!nfcEnabled) {
+                NfcStatusBanner(
+                    message = "NFC е изключен. Включете го, за да четете и записвате Yoto карти.",
+                    showSettingsButton = true,
+                    onOpenSettings = {
+                        val intent = Intent(Settings.ACTION_NFC_SETTINGS).apply {
+                            if (context !is Activity) {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        }
+                        runCatching { context.startActivity(intent) }
+                    },
+                )
             }
-            composable(MainTab.VAULT.route) {
-                vaultContent()
+
+            NavHost(
+                navController = navController,
+                startDestination = MainTab.CLONE.route,
+                modifier = Modifier.weight(1f),
+            ) {
+                composable(MainTab.CLONE.route) {
+                    CloneScreen(viewModel = cloneViewModel)
+                }
+                composable(MainTab.VAULT.route) {
+                    VaultScreen(viewModel = vaultViewModel)
+                }
+                composable(MainTab.CREATE.route) {
+                    CreatePhase2Placeholder()
+                }
+                composable(MainTab.INSPECTOR.route) {
+                    InspectorScreen(viewModel = inspectorViewModel)
+                }
             }
-            composable(MainTab.CREATE.route) {
-                CreatePhase2Placeholder()
-            }
-            composable(MainTab.INSPECTOR.route) {
-                inspectorContent()
+        }
+    }
+}
+
+@Composable
+private fun NfcStatusBanner(
+    message: String,
+    showSettingsButton: Boolean,
+    onOpenSettings: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+            )
+            if (showSettingsButton) {
+                TextButton(onClick = onOpenSettings) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Настройки",
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
             }
         }
     }
@@ -149,17 +263,6 @@ private fun YotoBottomNavigationBar(navController: NavHostController) {
 
 @Composable
 private fun CreatePhase2Placeholder() {
-    DefaultTabPlaceholder(
-        tab = MainTab.CREATE,
-        description = "Създаване и качване на Yoto плейлисти — идва във Фаза 2",
-    )
-}
-
-@Composable
-private fun DefaultTabPlaceholder(
-    tab: MainTab,
-    description: String,
-) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -168,20 +271,20 @@ private fun DefaultTabPlaceholder(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
-            imageVector = tab.icon(),
+            imageVector = MainTab.CREATE.icon(),
             contentDescription = null,
             modifier = Modifier.size(48.dp),
             tint = MaterialTheme.colorScheme.primary,
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = tab.label,
+            text = MainTab.CREATE.label,
             style = MaterialTheme.typography.headlineSmall,
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = description,
+            text = "Създаване и качване на Yoto плейлисти — идва във Фаза 2",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
