@@ -215,6 +215,7 @@ class CloneViewModelTest {
         viewModel.saveSourceToVault("Първи опит")
         assertFalse(viewModel.uiState.value.isSavingToVault)
         assertFalse(viewModel.uiState.value.savedToVault)
+        assertEquals(1, dao.upsertCallCount)
 
         // Double-tap while save is in flight is ignored.
         val gate = CompletableDeferred<Unit>()
@@ -224,7 +225,7 @@ class CloneViewModelTest {
         assertFalse(viewModel.uiState.value.savedToVault)
 
         viewModel.saveSourceToVault("Дублиран клик")
-        assertEquals(1, dao.upsertCallCount)
+        assertEquals(2, dao.upsertCallCount)
 
         gate.complete(Unit)
         assertFalse(viewModel.uiState.value.isSavingToVault)
@@ -232,7 +233,7 @@ class CloneViewModelTest {
 
         // Tap after already saved is ignored too.
         viewModel.saveSourceToVault("Трети клик")
-        assertEquals(1, dao.upsertCallCount)
+        assertEquals(2, dao.upsertCallCount)
         assertEquals("Приказки", vaultRepository.observeCards("").first().single().title)
     }
 
