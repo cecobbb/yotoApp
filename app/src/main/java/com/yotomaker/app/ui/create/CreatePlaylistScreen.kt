@@ -36,6 +36,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -286,6 +287,7 @@ fun CreatePlaylistScreen(
                             text = uiState.publishProgressText ?: "Качване в Yoto...",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                     }
                 }
@@ -366,7 +368,7 @@ fun CreatePlaylistScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Файлове")
+                        Text("Файлове", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     FilledTonalButton(
                         onClick = { showRecorderSheet = true },
@@ -379,7 +381,7 @@ fun CreatePlaylistScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Диктофон")
+                        Text("Диктофон", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Row(
@@ -400,7 +402,7 @@ fun CreatePlaylistScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("БГ Подкаст")
+                        Text("БГ Подкаст", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     FilledTonalButton(
                         onClick = { showRadioSheet = true },
@@ -413,7 +415,7 @@ fun CreatePlaylistScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Радио")
+                        Text("Радио", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -586,67 +588,55 @@ private fun TrackDraftRow(
     onMoveDown: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val durationSec = track.transcodedDuration ?: track.durationSec
+    val sizeBytes = track.transcodedSize ?: track.fileSizeBytes
+    val metadataParts = buildList {
+        add(track.sourceType.localizedSource())
+        durationSec?.takeIf { it > 0 }?.let { add(formatMinutesSeconds(it)) }
+        sizeBytes?.takeIf { it > 0L }?.let {
+            add(String.format(Locale.US, "%.1f MB", it / (1024.0 * 1024.0)))
+        }
+        add(track.uploadStatus.localizedStatus())
+    }
+
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.AudioFile,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
                         text = "${index + 1}. ${track.title}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${track.sourceType.localizedSource()} • ${track.uploadStatus.localizedStatus()}",
+                        text = metadataParts.joinToString(" • "),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (track.uploadStatus == TrackUploadStatus.FAILED) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                        color = when (track.uploadStatus) {
+                            TrackUploadStatus.FAILED -> MaterialTheme.colorScheme.error
+                            TrackUploadStatus.DONE -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                    )
-                }
-                IconButton(onClick = onPickIcon, enabled = enabled) {
-                    Icon(
-                        imageVector = Icons.Filled.Image,
-                        contentDescription = "Иконка",
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(onClick = onMoveUp, enabled = enabled && index > 0) {
-                    Icon(
-                        imageVector = Icons.Filled.ArrowUpward,
-                        contentDescription = "Нагоре",
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(onClick = onMoveDown, enabled = enabled && index < totalCount - 1) {
-                    Icon(
-                        imageVector = Icons.Filled.ArrowDownward,
-                        contentDescription = "Надолу",
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(onClick = onDelete, enabled = enabled) {
-                    Icon(
-                        imageVector = Icons.Filled.Delete,
-                        contentDescription = "Изтрий",
-                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -657,6 +647,59 @@ private fun TrackDraftRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(
+                    onClick = onPickIcon,
+                    enabled = enabled,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Image,
+                        contentDescription = "Иконка",
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (track.icon16x16 != null) "Иконка ✓" else "Иконка")
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onMoveUp, enabled = enabled && index > 0) {
+                        Icon(
+                            imageVector = Icons.Filled.ArrowUpward,
+                            contentDescription = "Нагоре",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = onMoveDown, enabled = enabled && index < totalCount - 1) {
+                        Icon(
+                            imageVector = Icons.Filled.ArrowDownward,
+                            contentDescription = "Надолу",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = onDelete, enabled = enabled) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Изтрий",
+                            tint = if (enabled) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
         }
     }
