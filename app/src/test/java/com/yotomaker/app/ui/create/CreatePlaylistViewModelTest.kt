@@ -67,6 +67,8 @@ class CreatePlaylistViewModelTest {
         override suspend fun getOrCreateDraft(): PlaylistDraftEntity =
             draftState.value ?: PlaylistDraftEntity().also { draftState.value = it }
 
+        override suspend fun getTracks(): List<TrackDraftEntity> = tracksState.value
+
         override suspend fun upsertDraft(draft: PlaylistDraftEntity) {
             draftState.value = draft
         }

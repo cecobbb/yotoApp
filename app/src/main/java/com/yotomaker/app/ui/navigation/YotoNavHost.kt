@@ -3,6 +3,8 @@ package com.yotomaker.app.ui.navigation
 import android.app.Activity
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +35,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +66,7 @@ import com.yotomaker.app.ui.inspector.InspectorViewModel
 import com.yotomaker.app.ui.settings.SettingsSheet
 import com.yotomaker.app.ui.vault.VaultScreen
 import com.yotomaker.app.ui.vault.VaultViewModel
+import kotlinx.coroutines.launch
 
 enum class MainTab(
     val route: String,
@@ -127,7 +132,25 @@ fun YotoNavHost(
     val lifecycleOwner = LocalLifecycleOwner.current
     val nfcAvailable = container.nfcReaderController.nfcAvailable
     var nfcEnabled by remember { mutableStateOf(container.nfcReaderController.nfcEnabled) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
+    var authFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    val navScope = rememberCoroutineScope()
+
+    val yotoAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { activityResult ->
+        navScope.launch {
+            val result = container.yotoAuthManager.handleAuthorizationResponse(activityResult.data)
+            result.fold(
+                onSuccess = {
+                    authFeedback = "Успешен вход в Yoto акаунта." to false
+                },
+                onFailure = { error ->
+                    authFeedback = (error.message ?: "Неуспешен вход в Yoto.") to true
+                },
+            )
+        }
+    }
 
     DisposableEffect(lifecycleOwner, container) {
         val observer = LifecycleEventObserver { _, event ->
@@ -216,6 +239,18 @@ fun YotoNavHost(
         SettingsSheet(
             settingsStore = container.appSettingsStore,
             authManager = container.yotoAuthManager,
+            externalAuthFeedback = authFeedback,
+            onLaunchYotoLogin = { clientId ->
+                runCatching { container.yotoAuthManager.buildAuthorizationIntent(clientId) }
+                    .onSuccess { intent ->
+                        authFeedback = null
+                        yotoAuthLauncher.launch(intent)
+                    }
+                    .onFailure { err ->
+                        authFeedback = (err.message ?: "Невалиден Client ID.") to true
+                    }
+            },
+            onClearFeedback = { authFeedback = null },
             onDismiss = { showSettingsSheet = false },
         )
     }

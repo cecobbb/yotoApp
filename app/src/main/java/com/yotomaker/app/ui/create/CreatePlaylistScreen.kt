@@ -303,6 +303,7 @@ fun CreatePlaylistScreen(
                     OutlinedTextField(
                         value = uiState.draft.title,
                         onValueChange = viewModel::updateTitle,
+                        enabled = !uiState.isPublishing,
                         label = { Text("Заглавие на картата / плейлиста") },
                         supportingText = {
                             Text("${uiState.draft.title.length} / ${PlaylistLimitValidator.MAX_TITLE_LENGTH}")
@@ -324,6 +325,7 @@ fun CreatePlaylistScreen(
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(
+                            enabled = !uiState.isPublishing,
                             onClick = {
                                 viewModel.loadIcons()
                                 iconPickerTarget = IconTarget.Cover
@@ -524,6 +526,8 @@ fun CreatePlaylistScreen(
             episodes = uiState.podcastEpisodes,
             isLoadingEpisodes = uiState.isLoadingEpisodes,
             episodesError = uiState.episodesError,
+            feedbackError = uiState.errorMessage,
+            feedbackStatus = uiState.statusMessage,
             onSelectFeed = viewModel::selectPodcastFeed,
             onBackToFeeds = viewModel::clearSelectedPodcastFeed,
             onAddCustomFeed = viewModel::addCustomPodcast,

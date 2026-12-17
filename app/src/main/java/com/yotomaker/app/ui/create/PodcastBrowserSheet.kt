@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +59,8 @@ fun PodcastBrowserSheet(
     episodes: List<RssEpisode>,
     isLoadingEpisodes: Boolean,
     episodesError: String?,
+    feedbackError: String?,
+    feedbackStatus: String?,
     onSelectFeed: (PodcastFeedEntity) -> Unit,
     onBackToFeeds: () -> Unit,
     onAddCustomFeed: (title: String, rssUrl: String) -> Unit,
@@ -71,6 +74,14 @@ fun PodcastBrowserSheet(
     var customTitle by remember { mutableStateOf("") }
     var customUrl by remember { mutableStateOf("") }
 
+    LaunchedEffect(feedbackStatus) {
+        if (feedbackStatus?.contains("RSS") == true && showAddRssForm) {
+            customTitle = ""
+            customUrl = ""
+            showAddRssForm = false
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -81,6 +92,35 @@ fun PodcastBrowserSheet(
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            feedbackError?.let { err ->
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                    ),
+                ) {
+                    Text(
+                        text = err,
+                        modifier = Modifier.padding(10.dp),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            feedbackStatus?.let { status ->
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    ),
+                ) {
+                    Text(
+                        text = status,
+                        modifier = Modifier.padding(10.dp),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
             if (selectedFeed == null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -126,9 +166,6 @@ fun PodcastBrowserSheet(
                             Button(
                                 onClick = {
                                     onAddCustomFeed(customTitle, customUrl)
-                                    customTitle = ""
-                                    customUrl = ""
-                                    showAddRssForm = false
                                 },
                                 modifier = Modifier.align(Alignment.End),
                             ) {

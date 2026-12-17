@@ -83,9 +83,15 @@ class PlaylistLimitValidatorTest {
             fileSizeBytes = 1_000_000L,
         )
         val oggResult = validator.validateSingleAudio("ogg", 60, 100_000L)
+        val wavResult = validator.validateSingleAudio("wav", 60, 100_000L)
+        val m4bResult = validator.validateSingleAudio("m4b", 60, 100_000L)
+        val mimeWithParams = validator.validateSingleAudio("audio/mpeg; charset=utf-8", 60, 100_000L)
 
         assertTrue(validator.validate("FLAC", listOf(flacTrack)).isFailure)
         assertTrue(oggResult.isFailure)
+        assertTrue(wavResult.isFailure)
+        assertTrue(m4bResult.isFailure)
+        assertTrue(mimeWithParams.isSuccess)
         assertTrue(oggResult.exceptionOrNull()?.message.orEmpty().contains(".mp3"))
     }
 

@@ -81,7 +81,11 @@ class CloneViewModel(
 
     fun preparePrefill(title: String?, yotoPlaylistId: String?) {
         _uiState.update {
+            val resetDone = it.step == CloneStep.WRITE_SUCCESS
             it.copy(
+                step = if (resetDone) CloneStep.WAIT_SOURCE else it.step,
+                statusMessage = if (resetDone) null else it.statusMessage,
+                targetChipInspection = if (resetDone) null else it.targetChipInspection,
                 prefillTitle = title?.trim()?.takeIf { value -> value.isNotEmpty() },
                 prefillPlaylistId = yotoPlaylistId?.trim()?.takeIf { value -> value.isNotEmpty() },
             )

@@ -138,14 +138,12 @@ class AndroidAudioSourceResolver(
                     }
                 }
 
+                val inspectedMeta = localAudioInspector.inspectFile(tempFile, track.title).getOrThrow()
+
                 ResolvedAudioFile(
                     file = tempFile,
-                    contentType = when (format) {
-                        "m4a" -> "audio/mp4"
-                        "aac" -> "audio/aac"
-                        else -> "audio/mpeg"
-                    },
-                    durationSec = track.durationSec,
+                    contentType = inspectedMeta.mimeType,
+                    durationSec = inspectedMeta.durationSec ?: track.durationSec,
                     deleteWhenDone = true,
                 )
             } catch (t: Throwable) {
@@ -308,8 +306,9 @@ class PublishPipelineExecutor(
             }
         }
 
+        val latestDraft = draftStore.getDraft(draftId) ?: draft
         val latestTracks = draftStore.getTracks(draftId)
-        val finalValidation = validator.validate(draft.title, latestTracks)
+        val finalValidation = validator.validate(latestDraft.title, latestTracks)
         if (finalValidation.isFailure) {
             return PublishResult.Failure(
                 finalValidation.exceptionOrNull()?.message ?: "Невалиден плейлист.",
@@ -317,22 +316,23 @@ class PublishPipelineExecutor(
         }
 
         return try {
-            val payload = YotoContentMapper.toYotoPayload(draft, latestTracks)
+            val payload = YotoContentMapper.toYotoPayload(latestDraft, latestTracks)
             val response = api.createOrUpdateContent(payload)
             val cardId = response.resolvedCardId()
                 ?.takeIf { it.isNotBlank() }
-                ?: draft.editingCardId
+                ?: latestDraft.editingCardId
                 ?.takeIf { it.isNotBlank() }
                 ?: return PublishResult.Failure("Yoto сървърът не върна cardId за публикувания плейлист.")
 
+            val persistedDraft = draftStore.getDraft(draftId) ?: latestDraft
             draftStore.upsertDraft(
-                draft.copy(
+                persistedDraft.copy(
                     editingCardId = cardId,
                     publishedCardId = cardId,
                     updatedAt = clock(),
                 ),
             )
-            PublishResult.Success(cardId = cardId, title = draft.title)
+            PublishResult.Success(cardId = cardId, title = persistedDraft.title)
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -401,7 +401,7 @@ class PlaylistPublishWorker(
 
     private fun createForegroundInfo(text: String): ForegroundInfo {
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_yoto)
             .setContentTitle("Yoto Maker")
             .setContentText(text)
             .setOngoing(true)

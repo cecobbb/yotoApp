@@ -26,6 +26,7 @@ import kotlin.coroutines.resume
 interface AuthTokenProvider {
     suspend fun getValidAccessToken(): Result<String>
     suspend fun forceRefreshAccessToken(): Result<String>
+    fun invalidateSession() {}
 }
 
 /**
@@ -87,6 +88,7 @@ class YotoAuthManager(
     )
 
     private val mutex = Mutex()
+    private val stateSyncLock = Any()
     private var authState: AuthState? = loadAuthState()
     private val _isSignedIn = MutableStateFlow(authState?.isAuthorized == true)
     val isSignedIn: StateFlow<Boolean> = _isSignedIn.asStateFlow()
@@ -177,7 +179,7 @@ class YotoAuthManager(
     }
 
     override suspend fun getValidAccessToken(): Result<String> = mutex.withLock {
-        val state = authState
+        val state = synchronized(stateSyncLock) { authState }
         if (state == null || !state.isAuthorized) {
             return@withLock Result.failure(
                 IllegalStateException("Не сте влезли в Yoto акаунта си. Отворете Настройки."),
@@ -193,7 +195,7 @@ class YotoAuthManager(
     }
 
     override suspend fun forceRefreshAccessToken(): Result<String> = mutex.withLock {
-        val state = authState
+        val state = synchronized(stateSyncLock) { authState }
         if (state == null || !state.isAuthorized) {
             return@withLock Result.failure(
                 IllegalStateException("Не сте влезли в Yoto акаунта си. Отворете Настройки."),
@@ -202,10 +204,12 @@ class YotoAuthManager(
         return@withLock refreshLocked(state)
     }
 
+    override fun invalidateSession() {
+        signOut()
+    }
+
     fun signOut() {
-        authState = null
-        storage.writeAuthStateJson(null)
-        _isSignedIn.value = false
+        persistState(null)
     }
 
     private suspend fun refreshLocked(state: AuthState): Result<String> {
@@ -225,6 +229,13 @@ class YotoAuthManager(
         }
         val (tokenResponse, tokenEx) = performTokenExchange(service, refreshRequest).getOrElse {
             return Result.failure(it)
+        }
+        // Do not overwrite if user explicitly signed out while the network call was in-flight
+        val stillSignedIn = synchronized(stateSyncLock) { authState != null }
+        if (!stillSignedIn) {
+            return Result.failure(
+                IllegalStateException("Сесията беше прекъсната след изход от Yoto."),
+            )
         }
         state.update(tokenResponse, tokenEx)
         if (tokenEx != null || !state.isAuthorized || state.accessToken.isNullOrBlank()) {
@@ -268,9 +279,11 @@ class YotoAuthManager(
     }
 
     private fun persistState(state: AuthState?) {
-        authState = state
-        storage.writeAuthStateJson(state?.jsonSerializeString())
-        _isSignedIn.value = state?.isAuthorized == true
+        synchronized(stateSyncLock) {
+            authState = state
+            storage.writeAuthStateJson(state?.jsonSerializeString())
+            _isSignedIn.value = state?.isAuthorized == true
+        }
     }
 
     companion object {

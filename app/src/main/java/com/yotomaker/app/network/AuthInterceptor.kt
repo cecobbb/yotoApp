@@ -58,6 +58,7 @@ class AuthInterceptor(
 
         if (retriedResponse.code == 401) {
             retriedResponse.close()
+            tokenProvider.invalidateSession()
             throw YotoAuthExpiredException(
                 "Сесията с Yoto беше отхвърлена (HTTP 401). Влезте отново от Настройки.",
             )

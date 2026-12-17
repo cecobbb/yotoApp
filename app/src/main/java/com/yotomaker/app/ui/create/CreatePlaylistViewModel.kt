@@ -17,6 +17,7 @@ import com.yotomaker.app.media.ImportedLocalAudio
 import com.yotomaker.app.media.LocalAudioInspector
 import com.yotomaker.app.media.LocalAudioMetadata
 import com.yotomaker.app.media.PlaylistLimitValidator
+import com.yotomaker.app.network.YotoAuthExpiredException
 import com.yotomaker.app.network.YotoApiService
 import com.yotomaker.app.network.YotoCardSummaryDto
 import com.yotomaker.app.network.YotoContentPayload
@@ -36,6 +37,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -46,6 +49,7 @@ interface CreateDraftRepository {
     fun observeDraft(): Flow<PlaylistDraftEntity?>
     fun observeTracks(): Flow<List<TrackDraftEntity>>
     suspend fun getOrCreateDraft(): PlaylistDraftEntity
+    suspend fun getTracks(): List<TrackDraftEntity>
     suspend fun upsertDraft(draft: PlaylistDraftEntity)
     suspend fun insertTrack(track: TrackDraftEntity): Long
     suspend fun updateTrack(track: TrackDraftEntity)
@@ -68,6 +72,7 @@ class RoomCreateDraftRepository(
         return created
     }
 
+    override suspend fun getTracks(): List<TrackDraftEntity> = dao.getTracks()
     override suspend fun upsertDraft(draft: PlaylistDraftEntity) = dao.upsertDraft(draft)
     override suspend fun insertTrack(track: TrackDraftEntity): Long = dao.insertTrack(track)
     override suspend fun updateTrack(track: TrackDraftEntity) = dao.updateTrack(track)
@@ -160,6 +165,11 @@ class CreatePlaylistViewModel(
     )
     val uiState: StateFlow<CreateUiState> = _uiState.asStateFlow()
 
+    private val draftWriteMutex = Mutex()
+
+    @Volatile
+    private var pendingTitleWrites: Int = 0
+
     @Volatile
     private var activePublishWorkId: UUID? = null
     private val handledTerminalWorkIds = mutableSetOf<UUID>()
@@ -174,7 +184,14 @@ class CreatePlaylistViewModel(
         viewModelScope.launch {
             draftRepository.observeDraft().collect { draft ->
                 if (draft != null) {
-                    _uiState.update { it.copy(draft = draft) }
+                    _uiState.update { current ->
+                        val resolvedDraft = if (pendingTitleWrites > 0) {
+                            draft.copy(title = current.draft.title)
+                        } else {
+                            draft
+                        }
+                        current.copy(draft = resolvedDraft)
+                    }
                 }
             }
         }
@@ -240,7 +257,11 @@ class CreatePlaylistViewModel(
                 }
             }
             WorkInfo.State.FAILED -> {
-                if (workInfo.id != activePublishWorkId || !handledTerminalWorkIds.add(workInfo.id)) {
+                val hasFailedTrackAfterRestart = activePublishWorkId == null &&
+                    _uiState.value.tracks.any { it.uploadStatus == TrackUploadStatus.FAILED }
+                val shouldHandle = (workInfo.id == activePublishWorkId || hasFailedTrackAfterRestart) &&
+                    handledTerminalWorkIds.add(workInfo.id)
+                if (!shouldHandle) {
                     return
                 }
                 val error = workInfo.outputData.getString(PlaylistPublishWorker.KEY_ERROR_MESSAGE)
@@ -272,27 +293,58 @@ class CreatePlaylistViewModel(
     }
 
     fun updateTitle(title: String) {
+        if (_uiState.value.isPublishing) return
         val clipped = title.take(PlaylistLimitValidator.MAX_TITLE_LENGTH)
+        val now = clock()
+        pendingTitleWrites++
+        _uiState.update {
+            it.copy(
+                draft = it.draft.copy(title = clipped, publishedCardId = null, updatedAt = now),
+            )
+        }
         viewModelScope.launch {
-            val base = withContext(ioDispatcher) { draftRepository.getOrCreateDraft() }
-            val updated = base.copy(title = clipped, updatedAt = clock())
-            withContext(ioDispatcher) { draftRepository.upsertDraft(updated) }
+            try {
+                draftWriteMutex.withLock {
+                    val latestTitle = _uiState.value.draft.title
+                    withContext(ioDispatcher) {
+                        val base = draftRepository.getOrCreateDraft()
+                        draftRepository.upsertDraft(
+                            base.copy(title = latestTitle, publishedCardId = null, updatedAt = clock()),
+                        )
+                    }
+                }
+            } finally {
+                pendingTitleWrites = (pendingTitleWrites - 1).coerceAtLeast(0)
+            }
         }
     }
 
     fun selectCoverIcon(icon16x16: String?) {
+        if (_uiState.value.isPublishing) return
         viewModelScope.launch {
-            val base = withContext(ioDispatcher) { draftRepository.getOrCreateDraft() }
-            val updated = base.copy(coverIcon16x16 = icon16x16, updatedAt = clock())
-            withContext(ioDispatcher) { draftRepository.upsertDraft(updated) }
+            draftWriteMutex.withLock {
+                withContext(ioDispatcher) {
+                    val base = draftRepository.getOrCreateDraft()
+                    val updated = base.copy(
+                        coverIcon16x16 = icon16x16,
+                        publishedCardId = null,
+                        updatedAt = clock(),
+                    )
+                    draftRepository.upsertDraft(updated)
+                }
+            }
         }
     }
 
     fun selectTrackIcon(trackId: Long, icon16x16: String?) {
+        if (_uiState.value.isPublishing) return
         val target = _uiState.value.tracks.firstOrNull { it.id == trackId } ?: return
         viewModelScope.launch {
-            withContext(ioDispatcher) {
-                draftRepository.updateTrack(target.copy(icon16x16 = icon16x16))
+            draftWriteMutex.withLock {
+                withContext(ioDispatcher) {
+                    draftRepository.updateTrack(target.copy(icon16x16 = icon16x16))
+                    clearPublishedCardIdLocked()
+                }
             }
         }
     }
@@ -325,13 +377,22 @@ class CreatePlaylistViewModel(
     }
 
     fun loadExistingPlaylist(cardId: String) {
+        if (_uiState.value.isPublishing) return
         viewModelScope.launch {
             _uiState.update {
                 it.copy(isLoadingMyPlaylists = true, myPlaylistsError = null, errorMessage = null)
             }
             val payloadResult = withContext(ioDispatcher) {
                 runCatching {
-                    val detail = runCatching { apiService.getContentById(cardId).resolvedPayload() }.getOrNull()
+                    val detail = try {
+                        apiService.getContentById(cardId).resolvedPayload()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (auth: YotoAuthExpiredException) {
+                        throw auth
+                    } catch (_: Throwable) {
+                        null
+                    }
                     if (detail != null) {
                         detail.copy(cardId = detail.cardId ?: cardId)
                     } else {
@@ -350,8 +411,10 @@ class CreatePlaylistViewModel(
             payloadResult.fold(
                 onSuccess = { payload ->
                     val (draft, tracks) = YotoContentMapper.fromYotoContent(payload, nowMs = clock())
-                    withContext(ioDispatcher) {
-                        draftRepository.replaceDraftAndTracks(draft, tracks)
+                    draftWriteMutex.withLock {
+                        withContext(ioDispatcher) {
+                            draftRepository.replaceDraftAndTracks(draft, tracks)
+                        }
                     }
                     _uiState.update {
                         it.copy(
@@ -362,10 +425,12 @@ class CreatePlaylistViewModel(
                 },
                 onFailure = { error ->
                     if (error is CancellationException) throw error
+                    val msg = error.message ?: "Неуспешно отваряне на плейлиста."
                     _uiState.update {
                         it.copy(
                             isLoadingMyPlaylists = false,
-                            myPlaylistsError = error.message ?: "Неуспешно отваряне на плейлиста.",
+                            myPlaylistsError = msg,
+                            errorMessage = msg,
                         )
                     }
                 },
@@ -401,55 +466,60 @@ class CreatePlaylistViewModel(
 
     fun addLocalFileUris(uriStrings: List<String>) {
         if (uriStrings.isEmpty()) return
+        if (_uiState.value.isPublishing) {
+            _uiState.update { it.copy(errorMessage = "Изчакайте текущото качване да приключи.") }
+            return
+        }
         viewModelScope.launch {
-            if (_uiState.value.isRadioCard) {
-                _uiState.update {
-                    it.copy(errorMessage = "Радио картата не може да се смесва с аудио файлове. Натиснете [+Нов].")
-                }
-                return@launch
-            }
             val errors = mutableListOf<String>()
             var addedCount = 0
 
-            withContext(ioDispatcher) {
-                val baseDraft = draftRepository.getOrCreateDraft()
-                var nextPos = (_uiState.value.tracks.maxOfOrNull { it.position } ?: -1) + 1
-                var suggestedTitle = baseDraft.title
+            draftWriteMutex.withLock {
+                withContext(ioDispatcher) {
+                    val existingTracks = draftRepository.getTracks()
+                    if (existingTracks.any { it.sourceType == TrackSourceType.RADIO_STREAM }) {
+                        errors += "Радио картата не може да се смесва с аудио файлове. Натиснете [+Нов]."
+                        return@withContext
+                    }
+                    val baseDraft = draftRepository.getOrCreateDraft()
+                    var nextPos = (existingTracks.maxOfOrNull { it.position } ?: -1) + 1
+                    var suggestedTitle = baseDraft.title
 
-                for (uriString in uriStrings) {
-                    val importedResult = localAudioHandler.importUri(uriString)
-                    importedResult.fold(
-                        onSuccess = { imported ->
-                            val track = TrackDraftEntity(
-                                draftId = baseDraft.id,
-                                position = nextPos++,
-                                title = imported.metadata.title,
-                                sourceType = TrackSourceType.LOCAL_FILE,
-                                localUriOrPath = imported.file.absolutePath,
-                                mimeType = imported.metadata.mimeType,
-                                durationSec = imported.metadata.durationSec,
-                                fileSizeBytes = imported.metadata.fileSizeBytes,
-                            )
-                            draftRepository.insertTrack(track)
-                            if (suggestedTitle.isBlank()) {
-                                suggestedTitle = imported.metadata.title.take(PlaylistLimitValidator.MAX_TITLE_LENGTH)
-                            }
-                            addedCount++
-                        },
-                        onFailure = { error ->
-                            errors += (error.message ?: "Неподдържан файл.")
-                        },
-                    )
-                }
+                    for (uriString in uriStrings) {
+                        val importedResult = localAudioHandler.importUri(uriString)
+                        importedResult.fold(
+                            onSuccess = { imported ->
+                                val track = TrackDraftEntity(
+                                    draftId = baseDraft.id,
+                                    position = nextPos++,
+                                    title = imported.metadata.title,
+                                    sourceType = TrackSourceType.LOCAL_FILE,
+                                    localUriOrPath = imported.file.absolutePath,
+                                    mimeType = imported.metadata.mimeType,
+                                    durationSec = imported.metadata.durationSec,
+                                    fileSizeBytes = imported.metadata.fileSizeBytes,
+                                )
+                                draftRepository.insertTrack(track)
+                                if (suggestedTitle.isBlank()) {
+                                    suggestedTitle = imported.metadata.title.take(PlaylistLimitValidator.MAX_TITLE_LENGTH)
+                                }
+                                addedCount++
+                            },
+                            onFailure = { error ->
+                                errors += (error.message ?: "Неподдържан файл.")
+                            },
+                        )
+                    }
 
-                if (addedCount > 0 && baseDraft.title.isBlank() && suggestedTitle.isNotBlank()) {
-                    draftRepository.upsertDraft(
-                        baseDraft.copy(title = suggestedTitle, publishedCardId = null, updatedAt = clock()),
-                    )
-                } else if (addedCount > 0 && baseDraft.publishedCardId != null) {
-                    draftRepository.upsertDraft(
-                        baseDraft.copy(publishedCardId = null, updatedAt = clock()),
-                    )
+                    if (addedCount > 0 && (baseDraft.title.isBlank() || baseDraft.publishedCardId != null)) {
+                        draftRepository.upsertDraft(
+                            baseDraft.copy(
+                                title = baseDraft.title.ifBlank { suggestedTitle },
+                                publishedCardId = null,
+                                updatedAt = clock(),
+                            ),
+                        )
+                    }
                 }
             }
 
@@ -463,45 +533,55 @@ class CreatePlaylistViewModel(
     }
 
     fun addRecordedFile(file: File, title: String) {
+        if (_uiState.value.isPublishing) {
+            _uiState.update { it.copy(errorMessage = "Изчакайте текущото качване да приключи.") }
+            return
+        }
         viewModelScope.launch {
-            if (_uiState.value.isRadioCard) {
-                _uiState.update {
-                    it.copy(errorMessage = "Радио картата не може да се смесва с гласов запис. Натиснете [+Нов].")
-                }
-                return@launch
-            }
             val metaResult = withContext(ioDispatcher) {
                 localAudioHandler.inspectFile(file, title)
             }
             metaResult.fold(
                 onSuccess = { meta ->
-                    withContext(ioDispatcher) {
-                        val draft = draftRepository.getOrCreateDraft()
-                        val nextPos = (_uiState.value.tracks.maxOfOrNull { it.position } ?: -1) + 1
-                        draftRepository.insertTrack(
-                            TrackDraftEntity(
-                                draftId = draft.id,
-                                position = nextPos,
-                                title = meta.title,
-                                sourceType = TrackSourceType.VOICE_RECORDING,
-                                localUriOrPath = file.absolutePath,
-                                mimeType = meta.mimeType,
-                                durationSec = meta.durationSec,
-                                fileSizeBytes = meta.fileSizeBytes,
-                            ),
-                        )
-                        if (draft.title.isBlank() || draft.publishedCardId != null) {
-                            draftRepository.upsertDraft(
-                                draft.copy(
-                                    title = draft.title.ifBlank { meta.title },
-                                    publishedCardId = null,
-                                    updatedAt = clock(),
+                    var radioConflict = false
+                    draftWriteMutex.withLock {
+                        withContext(ioDispatcher) {
+                            val existingTracks = draftRepository.getTracks()
+                            if (existingTracks.any { it.sourceType == TrackSourceType.RADIO_STREAM }) {
+                                radioConflict = true
+                                return@withContext
+                            }
+                            val draft = draftRepository.getOrCreateDraft()
+                            val nextPos = (existingTracks.maxOfOrNull { it.position } ?: -1) + 1
+                            draftRepository.insertTrack(
+                                TrackDraftEntity(
+                                    draftId = draft.id,
+                                    position = nextPos,
+                                    title = meta.title,
+                                    sourceType = TrackSourceType.VOICE_RECORDING,
+                                    localUriOrPath = file.absolutePath,
+                                    mimeType = meta.mimeType,
+                                    durationSec = meta.durationSec,
+                                    fileSizeBytes = meta.fileSizeBytes,
                                 ),
                             )
+                            if (draft.title.isBlank() || draft.publishedCardId != null) {
+                                draftRepository.upsertDraft(
+                                    draft.copy(
+                                        title = draft.title.ifBlank { meta.title },
+                                        publishedCardId = null,
+                                        updatedAt = clock(),
+                                    ),
+                                )
+                            }
                         }
                     }
                     _uiState.update {
-                        it.copy(errorMessage = null, statusMessage = "Добавен запис „${meta.title}“.")
+                        if (radioConflict) {
+                            it.copy(errorMessage = "Радио картата не може да се смесва с гласов запис. Натиснете [+Нов].")
+                        } else {
+                            it.copy(errorMessage = null, statusMessage = "Добавен запис „${meta.title}“.")
+                        }
                     }
                 },
                 onFailure = { err ->
@@ -571,13 +651,11 @@ class CreatePlaylistViewModel(
     }
 
     fun addPodcastEpisode(episode: RssEpisode, offline: Boolean) {
+        if (_uiState.value.isPublishing) {
+            _uiState.update { it.copy(errorMessage = "Изчакайте текущото качване да приключи.") }
+            return
+        }
         viewModelScope.launch {
-            if (_uiState.value.isRadioCard) {
-                _uiState.update {
-                    it.copy(errorMessage = "Радио картата не може да се смесва с подкаст епизоди. Натиснете [+Нов].")
-                }
-                return@launch
-            }
             if (offline) {
                 val durationOk = (episode.durationSec ?: 0) <= PlaylistLimitValidator.MAX_TRACK_DURATION_SEC
                 val sizeOk = (episode.lengthBytes ?: 0L) <= PlaylistLimitValidator.MAX_TRACK_SIZE_BYTES
@@ -595,33 +673,45 @@ class CreatePlaylistViewModel(
                 }
             }
 
-            withContext(ioDispatcher) {
-                val draft = draftRepository.getOrCreateDraft()
-                val nextPos = (_uiState.value.tracks.maxOfOrNull { it.position } ?: -1) + 1
-                draftRepository.insertTrack(
-                    TrackDraftEntity(
-                        draftId = draft.id,
-                        position = nextPos,
-                        title = episode.title,
-                        sourceType = if (offline) TrackSourceType.RSS_OFFLINE else TrackSourceType.RSS_STREAM,
-                        remoteUrl = episode.audioUrl,
-                        mimeType = episode.mimeType ?: "audio/mpeg",
-                        durationSec = episode.durationSec,
-                        fileSizeBytes = episode.lengthBytes,
-                    ),
-                )
-                if (draft.title.isBlank() || draft.publishedCardId != null) {
-                    draftRepository.upsertDraft(
-                        draft.copy(
-                            title = draft.title.ifBlank { episode.title.take(PlaylistLimitValidator.MAX_TITLE_LENGTH) },
-                            publishedCardId = null,
-                            updatedAt = clock(),
+            var radioConflict = false
+            draftWriteMutex.withLock {
+                withContext(ioDispatcher) {
+                    val existingTracks = draftRepository.getTracks()
+                    if (existingTracks.any { it.sourceType == TrackSourceType.RADIO_STREAM }) {
+                        radioConflict = true
+                        return@withContext
+                    }
+                    val draft = draftRepository.getOrCreateDraft()
+                    val nextPos = (existingTracks.maxOfOrNull { it.position } ?: -1) + 1
+                    draftRepository.insertTrack(
+                        TrackDraftEntity(
+                            draftId = draft.id,
+                            position = nextPos,
+                            title = episode.title,
+                            sourceType = if (offline) TrackSourceType.RSS_OFFLINE else TrackSourceType.RSS_STREAM,
+                            remoteUrl = episode.audioUrl,
+                            mimeType = episode.mimeType ?: "audio/mpeg",
+                            durationSec = episode.durationSec,
+                            fileSizeBytes = episode.lengthBytes,
                         ),
                     )
+                    if (draft.title.isBlank() || draft.publishedCardId != null) {
+                        draftRepository.upsertDraft(
+                            draft.copy(
+                                title = draft.title.ifBlank { episode.title.take(PlaylistLimitValidator.MAX_TITLE_LENGTH) },
+                                publishedCardId = null,
+                                updatedAt = clock(),
+                            ),
+                        )
+                    }
                 }
             }
             _uiState.update {
-                it.copy(errorMessage = null, statusMessage = "Добавен епизод „${episode.title}“.")
+                if (radioConflict) {
+                    it.copy(errorMessage = "Радио картата не може да се смесва с подкаст епизоди. Натиснете [+Нов].")
+                } else {
+                    it.copy(errorMessage = null, statusMessage = "Добавен епизод „${episode.title}“.")
+                }
             }
         }
     }
@@ -631,18 +721,11 @@ class CreatePlaylistViewModel(
         url: String,
         format: String,
     ) {
+        if (_uiState.value.isPublishing) {
+            _uiState.update { it.copy(errorMessage = "Изчакайте текущото качване да приключи.") }
+            return
+        }
         viewModelScope.launch {
-            val existingTracks = _uiState.value.tracks
-            val nonRadioExists = existingTracks.any { it.sourceType != TrackSourceType.RADIO_STREAM }
-            if (nonRadioExists) {
-                _uiState.update {
-                    it.copy(
-                        errorMessage = "Радио картата е самостоятелна — натиснете [+Нов] или изтрийте офлайн траковете преди да добавите радио.",
-                    )
-                }
-                return@launch
-            }
-
             val urlCheck = radioValidator.validateCustomStreamUrl(
                 url = url,
                 allowExperimentalHttp = _uiState.value.experimentalHttpRadio,
@@ -651,26 +734,40 @@ class CreatePlaylistViewModel(
                 onSuccess = { validUrl ->
                     val resolvedTitle = title.trim().ifEmpty { "Детско радио" }
                         .take(PlaylistLimitValidator.MAX_TITLE_LENGTH)
-                    withContext(ioDispatcher) {
-                        val draft = draftRepository.getOrCreateDraft()
-                        val updatedDraft = draft.copy(
-                            title = draft.title.ifBlank { resolvedTitle },
-                            publishedCardId = null,
-                            updatedAt = clock(),
-                        )
-                        val radioTrack = TrackDraftEntity(
-                            draftId = draft.id,
-                            position = 0,
-                            title = resolvedTitle,
-                            sourceType = TrackSourceType.RADIO_STREAM,
-                            remoteUrl = validUrl,
-                            mimeType = format,
-                            transcodedFormat = format,
-                        )
-                        draftRepository.replaceDraftAndTracks(updatedDraft, listOf(radioTrack))
+                    var nonRadioConflict = false
+                    draftWriteMutex.withLock {
+                        withContext(ioDispatcher) {
+                            val existingTracks = draftRepository.getTracks()
+                            if (existingTracks.any { it.sourceType != TrackSourceType.RADIO_STREAM }) {
+                                nonRadioConflict = true
+                                return@withContext
+                            }
+                            val draft = draftRepository.getOrCreateDraft()
+                            val updatedDraft = draft.copy(
+                                title = draft.title.ifBlank { resolvedTitle },
+                                publishedCardId = null,
+                                updatedAt = clock(),
+                            )
+                            val radioTrack = TrackDraftEntity(
+                                draftId = draft.id,
+                                position = 0,
+                                title = resolvedTitle,
+                                sourceType = TrackSourceType.RADIO_STREAM,
+                                remoteUrl = validUrl,
+                                mimeType = format,
+                                transcodedFormat = format,
+                            )
+                            draftRepository.replaceDraftAndTracks(updatedDraft, listOf(radioTrack))
+                        }
                     }
                     _uiState.update {
-                        it.copy(errorMessage = null, statusMessage = "Избрано радио: $resolvedTitle.")
+                        if (nonRadioConflict) {
+                            it.copy(
+                                errorMessage = "Радио картата е самостоятелна — натиснете [+Нов] или изтрийте офлайн траковете преди да добавите радио.",
+                            )
+                        } else {
+                            it.copy(errorMessage = null, statusMessage = "Избрано радио: $resolvedTitle.")
+                        }
                     }
                 },
                 onFailure = { err ->
@@ -701,19 +798,36 @@ class CreatePlaylistViewModel(
     }
 
     private fun persistReordered(reordered: List<TrackDraftEntity>) {
+        if (_uiState.value.isPublishing) return
         viewModelScope.launch {
             val normalized = reordered.mapIndexed { index, track -> track.copy(position = index) }
-            withContext(ioDispatcher) {
-                draftRepository.updateTrackPositions(normalized)
+            draftWriteMutex.withLock {
+                withContext(ioDispatcher) {
+                    draftRepository.updateTrackPositions(normalized)
+                    clearPublishedCardIdLocked()
+                }
             }
         }
     }
 
     fun removeTrack(trackId: Long) {
+        if (_uiState.value.isPublishing) return
         viewModelScope.launch {
-            withContext(ioDispatcher) {
-                draftRepository.deleteTrack(trackId)
+            draftWriteMutex.withLock {
+                withContext(ioDispatcher) {
+                    draftRepository.deleteTrack(trackId)
+                    clearPublishedCardIdLocked()
+                }
             }
+        }
+    }
+
+    private suspend fun clearPublishedCardIdLocked() {
+        val current = draftRepository.getOrCreateDraft()
+        if (current.publishedCardId != null) {
+            draftRepository.upsertDraft(
+                current.copy(publishedCardId = null, updatedAt = clock()),
+            )
         }
     }
 
@@ -773,7 +887,14 @@ class CreatePlaylistViewModel(
                 statusMessage = null,
             )
         }
-        activePublishWorkId = publishEnqueuer.enqueuePublish(current.draft.id)
+        viewModelScope.launch {
+            draftWriteMutex.withLock {
+                withContext(ioDispatcher) {
+                    clearPublishedCardIdLocked()
+                }
+            }
+            activePublishWorkId = publishEnqueuer.enqueuePublish(current.draft.id)
+        }
     }
 
     fun onCloneToBlankCardClick(onNavigateToClone: (title: String, cardId: String) -> Unit) {

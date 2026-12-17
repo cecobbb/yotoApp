@@ -74,6 +74,7 @@ fun VoiceRecorderSheet(
     var trackTitle by remember { mutableStateOf("Семейна приказка") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isPreviewPlaying by remember { mutableStateOf(false) }
+    var addedToPlaylist by remember { mutableStateOf(false) }
 
     val mediaPlayer = remember { MediaPlayer() }
 
@@ -85,6 +86,9 @@ fun VoiceRecorderSheet(
             }
             if (phase == RecorderPhase.RECORDING || phase == RecorderPhase.PAUSED) {
                 recorderManager.cancel()
+            }
+            if (!addedToPlaylist) {
+                recordedFile?.delete()
             }
         }
     }
@@ -205,7 +209,9 @@ fun VoiceRecorderSheet(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                recorderManager.pause().onSuccess { phase = RecorderPhase.PAUSED }
+                                recorderManager.pause()
+                                    .onSuccess { phase = RecorderPhase.PAUSED }
+                                    .onFailure { err -> errorMessage = err.message ?: "Грешка при пауза." }
                             },
                             modifier = Modifier.weight(1f),
                         ) {
@@ -242,7 +248,9 @@ fun VoiceRecorderSheet(
                     ) {
                         Button(
                             onClick = {
-                                recorderManager.resume().onSuccess { phase = RecorderPhase.RECORDING }
+                                recorderManager.resume()
+                                    .onSuccess { phase = RecorderPhase.RECORDING }
+                                    .onFailure { err -> errorMessage = err.message ?: "Грешка при продължаване." }
                             },
                             modifier = Modifier.weight(1f),
                         ) {
@@ -326,6 +334,7 @@ fun VoiceRecorderSheet(
                             val file = recordedFile ?: return@Button
                             runCatching { if (mediaPlayer.isPlaying) mediaPlayer.stop() }
                             isPreviewPlaying = false
+                            addedToPlaylist = true
                             onAddRecording(file, trackTitle.trim().ifEmpty { "Семейна приказка" })
                             onDismiss()
                         },

@@ -1,7 +1,5 @@
 package com.yotomaker.app.ui.settings
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,7 +32,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +39,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yotomaker.app.auth.AppSettingsStore
 import com.yotomaker.app.auth.YotoAuthManager
-import kotlinx.coroutines.launch
 
 /**
  * Shared Settings modal sheet for Yoto Developer `client_id`, OAuth2 PKCE sign-in/sign-out,
@@ -53,36 +49,21 @@ import kotlinx.coroutines.launch
 fun SettingsSheet(
     settingsStore: AppSettingsStore,
     authManager: YotoAuthManager,
+    externalAuthFeedback: Pair<String, Boolean>? = null,
+    onLaunchYotoLogin: (clientId: String) -> Unit,
+    onClearFeedback: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
 
     val savedClientId by settingsStore.clientId.collectAsState()
     val experimentalHttp by settingsStore.experimentalHttpRadioEnabled.collectAsState()
     val isSignedIn by authManager.isSignedIn.collectAsState()
 
     var clientIdInput by remember(savedClientId) { mutableStateOf(savedClientId) }
-    var feedbackMessage by remember { mutableStateOf<String?>(null) }
-    var isFeedbackError by remember { mutableStateOf(false) }
+    var localFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
-    val authLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { activityResult ->
-        scope.launch {
-            val result = authManager.handleAuthorizationResponse(activityResult.data)
-            result.fold(
-                onSuccess = {
-                    isFeedbackError = false
-                    feedbackMessage = "Успешен вход в Yoto акаунта."
-                },
-                onFailure = { error ->
-                    isFeedbackError = true
-                    feedbackMessage = error.message ?: "Неуспешен вход в Yoto."
-                },
-            )
-        }
-    }
+    val activeFeedback = externalAuthFeedback ?: localFeedback
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -139,8 +120,8 @@ fun SettingsSheet(
                 OutlinedButton(
                     onClick = {
                         settingsStore.setClientId(clientIdInput)
-                        isFeedbackError = false
-                        feedbackMessage = "Client ID е запазен."
+                        onClearFeedback()
+                        localFeedback = "Client ID е запазен." to false
                     },
                     modifier = Modifier.weight(1f),
                 ) {
@@ -151,8 +132,8 @@ fun SettingsSheet(
                     OutlinedButton(
                         onClick = {
                             authManager.signOut()
-                            isFeedbackError = false
-                            feedbackMessage = "Излязохте от Yoto акаунта."
+                            onClearFeedback()
+                            localFeedback = "Излязохте от Yoto акаунта." to false
                         },
                         modifier = Modifier.weight(1f),
                     ) {
@@ -165,15 +146,9 @@ fun SettingsSheet(
                         onClick = {
                             val trimmed = clientIdInput.trim()
                             settingsStore.setClientId(trimmed)
-                            runCatching { authManager.buildAuthorizationIntent(trimmed) }
-                                .onSuccess { intent ->
-                                    feedbackMessage = null
-                                    authLauncher.launch(intent)
-                                }
-                                .onFailure { err ->
-                                    isFeedbackError = true
-                                    feedbackMessage = err.message ?: "Невалиден Client ID."
-                                }
+                            localFeedback = null
+                            onClearFeedback()
+                            onLaunchYotoLogin(trimmed)
                         },
                         modifier = Modifier.weight(1f),
                     ) {
@@ -203,10 +178,10 @@ fun SettingsSheet(
                 }
             }
 
-            feedbackMessage?.let { msg ->
+            activeFeedback?.let { (msg, isError) ->
                 Card(
                     colors = CardDefaults.cardColors(
-                        containerColor = if (isFeedbackError) {
+                        containerColor = if (isError) {
                             MaterialTheme.colorScheme.errorContainer
                         } else {
                             MaterialTheme.colorScheme.secondaryContainer
@@ -217,7 +192,7 @@ fun SettingsSheet(
                         text = msg,
                         modifier = Modifier.padding(12.dp),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (isFeedbackError) {
+                        color = if (isError) {
                             MaterialTheme.colorScheme.onErrorContainer
                         } else {
                             MaterialTheme.colorScheme.onSecondaryContainer

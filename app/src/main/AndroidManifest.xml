@@ -13,6 +13,10 @@
         android:name="android.hardware.nfc"
         android:required="true" />
 
+    <queries>
+        <package android:name="com.yotoplay.yoto" />
+    </queries>
+
     <application
         android:name=".YotoMakerApplication"
         android:allowBackup="false"

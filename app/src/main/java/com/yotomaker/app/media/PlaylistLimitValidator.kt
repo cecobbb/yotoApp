@@ -12,7 +12,11 @@ import java.util.Locale
 class PlaylistLimitValidator {
 
     fun normalizeSupportedFormat(formatOrMimeOrPath: String?): String? {
-        val raw = formatOrMimeOrPath?.trim()?.lowercase(Locale.US).orEmpty()
+        val raw = formatOrMimeOrPath
+            ?.substringBefore(';')
+            ?.trim()
+            ?.lowercase(Locale.US)
+            .orEmpty()
         if (raw.isEmpty()) return null
         return when {
             raw == "mp3" || raw == "audio/mpeg" || raw == "audio/mp3" -> "mp3"
