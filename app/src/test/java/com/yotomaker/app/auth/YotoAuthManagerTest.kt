@@ -26,6 +26,7 @@ class YotoAuthManagerTest {
         assertEquals("https://login.yotoplay.com/oauth/token", spec.tokenEndpoint)
         assertEquals("test-client-id-123", spec.clientId)
         assertEquals("yotoapp://oauth/callback", spec.redirectUri)
+        assertEquals("https://api.yotoplay.com", spec.audience)
         assertEquals("S256", spec.codeChallengeMethod)
         assertTrue(spec.scopes.containsAll(listOf("user:content:manage", "family:library:view", "offline_access")))
     }

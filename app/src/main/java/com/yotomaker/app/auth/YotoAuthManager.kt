@@ -37,6 +37,7 @@ data class YotoAuthRequestSpec(
     val tokenEndpoint: String,
     val clientId: String,
     val redirectUri: String,
+    val audience: String,
     val scopes: List<String>,
     val codeChallengeMethod: String,
 )
@@ -106,6 +107,7 @@ class YotoAuthManager(
             tokenEndpoint = TOKEN_ENDPOINT,
             clientId = cleanClientId,
             redirectUri = REDIRECT_URI,
+            audience = AUDIENCE,
             scopes = SCOPES,
             codeChallengeMethod = CODE_CHALLENGE_METHOD,
         )
@@ -125,6 +127,8 @@ class YotoAuthManager(
             Uri.parse(spec.redirectUri),
         )
             .setScopes(spec.scopes)
+            .setNonce(null)
+            .setAdditionalParameters(mapOf("audience" to spec.audience))
             .build()
         return service.getAuthorizationRequestIntent(request)
     }
@@ -290,6 +294,7 @@ class YotoAuthManager(
         const val AUTH_ENDPOINT = "https://login.yotoplay.com/authorize"
         const val TOKEN_ENDPOINT = "https://login.yotoplay.com/oauth/token"
         const val REDIRECT_URI = "yotoapp://oauth/callback"
+        const val AUDIENCE = "https://api.yotoplay.com"
         const val CODE_CHALLENGE_METHOD = "S256"
         val SCOPES = listOf("user:content:manage", "family:library:view", "offline_access")
     }

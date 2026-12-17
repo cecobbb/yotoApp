@@ -97,7 +97,10 @@ fun SettingsSheet(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Създай публично приложение (Public / Mobile app) в dashboard.yoto.dev, добави Redirect URI: ${YotoAuthManager.REDIRECT_URI} и постави своя Client ID по-долу.",
+                        text = "В dashboard.yoto.dev създай публично приложение (Public Client) със следните 3 настройки:\n" +
+                            "1. Redirect URI: ${YotoAuthManager.REDIRECT_URI}\n" +
+                            "2. Scopes: user:content:manage, family:library:view, offline_access\n" +
+                            "3. Копирай Client ID и го постави по-долу.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
