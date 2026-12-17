@@ -1,6 +1,8 @@
 package com.yotomaker.app
 
 import android.content.Context
+import com.yotomaker.app.auth.AppSettingsStore
+import com.yotomaker.app.auth.YotoAuthManager
 import com.yotomaker.app.data.vault.VaultBackupCodec
 import com.yotomaker.app.data.vault.VaultRepository
 import com.yotomaker.app.data.vault.YotoDatabase
@@ -33,4 +35,7 @@ class AppContainer(context: Context) {
     )
 
     val nfcReaderController: NfcReaderController = NfcReaderController(appContext)
+
+    val appSettingsStore: AppSettingsStore = AppSettingsStore(appContext)
+    val yotoAuthManager: YotoAuthManager = YotoAuthManager(appContext)
 }

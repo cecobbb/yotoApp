@@ -59,6 +59,7 @@ import com.yotomaker.app.ui.clone.CloneScreen
 import com.yotomaker.app.ui.clone.CloneViewModel
 import com.yotomaker.app.ui.inspector.InspectorScreen
 import com.yotomaker.app.ui.inspector.InspectorViewModel
+import com.yotomaker.app.ui.settings.SettingsSheet
 import com.yotomaker.app.ui.vault.VaultScreen
 import com.yotomaker.app.ui.vault.VaultViewModel
 
@@ -106,6 +107,7 @@ fun YotoNavHost(
     val lifecycleOwner = LocalLifecycleOwner.current
     val nfcAvailable = container.nfcReaderController.nfcAvailable
     var nfcEnabled by remember { mutableStateOf(container.nfcReaderController.nfcEnabled) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, container) {
         val observer = LifecycleEventObserver { _, event ->
@@ -166,10 +168,21 @@ fun YotoNavHost(
                     CreatePhase2Placeholder()
                 }
                 composable(MainTab.INSPECTOR.route) {
-                    InspectorScreen(viewModel = inspectorViewModel)
+                    InspectorScreen(
+                        viewModel = inspectorViewModel,
+                        onOpenSettings = { showSettingsSheet = true },
+                    )
                 }
             }
         }
+    }
+
+    if (showSettingsSheet) {
+        SettingsSheet(
+            settingsStore = container.appSettingsStore,
+            authManager = container.yotoAuthManager,
+            onDismiss = { showSettingsSheet = false },
+        )
     }
 }
 
