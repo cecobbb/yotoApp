@@ -89,6 +89,7 @@ fun CloneScreen(
                     titleInput = titleInput,
                     onTitleChange = { titleInput = it },
                     savedToVault = uiState.savedToVault,
+                    isSavingToVault = uiState.isSavingToVault,
                     statusMessage = uiState.statusMessage,
                     onSaveClick = { viewModel.saveSourceToVault(titleInput) },
                 )
@@ -118,6 +119,7 @@ fun CloneScreen(
                         titleInput = titleInput,
                         onTitleChange = { titleInput = it },
                         savedToVault = false,
+                        isSavingToVault = uiState.isSavingToVault,
                         statusMessage = uiState.statusMessage,
                         onSaveClick = { viewModel.saveSourceToVault(titleInput) },
                     )
@@ -264,6 +266,7 @@ private fun SaveToVaultCard(
     titleInput: String,
     onTitleChange: (String) -> Unit,
     savedToVault: Boolean,
+    isSavingToVault: Boolean,
     statusMessage: String?,
     onSaveClick: () -> Unit,
 ) {
@@ -290,7 +293,7 @@ private fun SaveToVaultCard(
                 label = { Text("Заглавие на картата") },
                 placeholder = { Text("напр. Приказки за лека нощ") },
                 singleLine = true,
-                enabled = !savedToVault,
+                enabled = !savedToVault && !isSavingToVault,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (savedToVault) {
@@ -312,8 +315,16 @@ private fun SaveToVaultCard(
             } else {
                 FilledTonalButton(
                     onClick = onSaveClick,
+                    enabled = !isSavingToVault,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    if (isSavingToVault) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     Text("Запази в библиотеката")
                 }
             }

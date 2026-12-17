@@ -222,6 +222,70 @@ class CardWriterTest {
         assertTrue(result.exceptionOrNull() is IOException)
     }
 
+    @Test
+    fun `writeYotoCard rejects non-colon blockedSourceUid formats and legacy non-EV1 bridge cards with BridgeCardProtectionException and zero writes`() {
+        val bridgeUid = byteArrayOf(
+            0x04,
+            0xA1.toByte(),
+            0xB2.toByte(),
+            0xC3.toByte(),
+            0xD4.toByte(),
+            0xE5.toByte(),
+            0x80.toByte(),
+        )
+
+        val hyphenTransport = FakeNfcTagTransport(uid = bridgeUid)
+        val hyphenResult = writer.writeYotoCard(
+            transport = hyphenTransport,
+            yotoUri = "https://yoto.io/7IgEA",
+            blockedSourceUid = "04-A1-B2-C3-D4-E5-80",
+        )
+        assertTrue(hyphenResult.isFailure)
+        assertTrue(hyphenResult.exceptionOrNull() is BridgeCardProtectionException)
+        assertTrue(hyphenTransport.writeCommands().isEmpty())
+
+        val compactLegacyTransport = FakeNfcTagTransport(
+            uid = bridgeUid,
+            getVersionResponse = null,
+        )
+        val compactResult = writer.writeYotoCard(
+            transport = compactLegacyTransport,
+            yotoUri = "https://yoto.io/7IgEA",
+            blockedSourceUid = "04a1b2c3d4e580",
+        )
+        assertTrue(compactResult.isFailure)
+        assertTrue(compactResult.exceptionOrNull() is BridgeCardProtectionException)
+        assertTrue(compactLegacyTransport.writeCommands().isEmpty())
+    }
+
+    @Test
+    fun `writeYotoCard fails when read-back verification sees corrupted page-3 CC bytes`() {
+        var page3Reads = 0
+        val transport = FakeNfcTagTransport(
+            onRead = { startPage, bytes16 ->
+                if (startPage == 3) {
+                    page3Reads++
+                    if (page3Reads > 1) {
+                        ByteArray(16) // 00 00 00 00 instead of E1 10 06 00
+                    } else {
+                        bytes16
+                    }
+                } else {
+                    bytes16
+                }
+            },
+        )
+
+        val result = writer.writeYotoCard(
+            transport = transport,
+            yotoUri = "https://yoto.io/7IgEA",
+            blockedSourceUid = null,
+        )
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
+    }
+
     private class FakeNfcTagTransport(
         override val uid: ByteArray = byteArrayOf(
             0x04,

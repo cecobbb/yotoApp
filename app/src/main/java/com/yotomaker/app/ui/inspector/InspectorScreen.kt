@@ -292,7 +292,7 @@ private fun ChipDetailsCard(inspection: ChipInspectionResult) {
                 fontWeight = FontWeight.SemiBold,
             )
             HorizontalDivider()
-            InspectorDetailRow("Съвместимост", inspection.compatibility.name)
+            InspectorDetailRow("Съвместимост", inspection.compatibility.localizedLabel())
             InspectorDetailRow("UID", inspection.uidHex, monospace = true)
             InspectorDetailRow("ATQA", inspection.atqaHex, monospace = true)
             InspectorDetailRow("SAK", inspection.sakHex, monospace = true)
@@ -333,6 +333,13 @@ private fun NdefDetailsCard(
             }
         }
     }
+}
+
+private fun ChipCompatibility.localizedLabel(): String = when (this) {
+    ChipCompatibility.COMPATIBLE_MF0UL11 -> "Съвместим (MF0UL11, 48B)"
+    ChipCompatibility.INCOMPATIBLE_MF0UL21 -> "Несъвместим (MF0UL21, 128B)"
+    ChipCompatibility.INCOMPATIBLE_NTAG -> "Несъвместим (NTAG21x)"
+    ChipCompatibility.UNKNOWN_OR_UNSUPPORTED -> "Неразпознат / неподдържан"
 }
 
 @Composable

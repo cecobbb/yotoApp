@@ -14,6 +14,7 @@ import com.yotomaker.app.nfc.YotoNdefCodec
 import java.io.Closeable
 import java.io.IOException
 import java.util.Locale
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +49,7 @@ class CloneViewModelTest {
     )
 
     private lateinit var tagSource: FakeNfcTagSource
+    private lateinit var dao: FakeSavedCardDao
     private lateinit var vaultRepository: VaultRepository
     private lateinit var viewModel: CloneViewModel
 
@@ -55,8 +57,9 @@ class CloneViewModelTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         tagSource = FakeNfcTagSource()
+        dao = FakeSavedCardDao()
         vaultRepository = VaultRepository(
-            dao = FakeSavedCardDao(),
+            dao = dao,
             backupCodec = VaultBackupCodec(clock = { 1_700_000_000_000L }),
         )
         viewModel = CloneViewModel(
@@ -198,6 +201,41 @@ class CloneViewModelTest {
         assertNull(viewModel.uiState.value.yotoUri)
     }
 
+    @Test
+    fun `saveSourceToVault ignores duplicate taps while saving or already saved and resets isSavingToVault on error`() = runTest(testDispatcher) {
+        val bridgeCard = FakeNfcTagTransport(
+            uid = byteArrayOf(0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66),
+        ).apply {
+            setUserMemory(codec.encodeToUserMemory("https://yoto.io/7IgEA").getOrThrow())
+        }
+        tagSource.emitTag(bridgeCard)
+
+        // Error path resets isSavingToVault so user can retry.
+        dao.onUpsert = { throw IllegalStateException("DB write failed") }
+        viewModel.saveSourceToVault("Първи опит")
+        assertFalse(viewModel.uiState.value.isSavingToVault)
+        assertFalse(viewModel.uiState.value.savedToVault)
+
+        // Double-tap while save is in flight is ignored.
+        val gate = CompletableDeferred<Unit>()
+        dao.onUpsert = { gate.await() }
+        viewModel.saveSourceToVault("Приказки")
+        assertTrue(viewModel.uiState.value.isSavingToVault)
+        assertFalse(viewModel.uiState.value.savedToVault)
+
+        viewModel.saveSourceToVault("Дублиран клик")
+        assertEquals(1, dao.upsertCallCount)
+
+        gate.complete(Unit)
+        assertFalse(viewModel.uiState.value.isSavingToVault)
+        assertTrue(viewModel.uiState.value.savedToVault)
+
+        // Tap after already saved is ignored too.
+        viewModel.saveSourceToVault("Трети клик")
+        assertEquals(1, dao.upsertCallCount)
+        assertEquals("Приказки", vaultRepository.observeCards("").first().single().title)
+    }
+
     private class FakeNfcTagSource(
         override val nfcAvailable: Boolean = true,
         override val nfcEnabled: Boolean = true,
@@ -300,21 +338,19 @@ class CloneViewModelTest {
         private val cards = mutableListOf<SavedCardEntity>()
         private val cardsFlow = MutableStateFlow<List<SavedCardEntity>>(emptyList())
         private var nextId = 1L
+        var upsertCallCount: Int = 0
+            private set
+        var onUpsert: (suspend () -> Unit)? = null
 
-        override fun observeCards(query: String): Flow<List<SavedCardEntity>> {
+        override fun observeAll(): Flow<List<SavedCardEntity>> {
             return cardsFlow.map { list ->
-                val trimmed = query.trim()
-                list
-                    .filter { card ->
-                        trimmed.isEmpty() ||
-                            card.title.contains(trimmed, ignoreCase = true) ||
-                            card.cardId.contains(trimmed, ignoreCase = true)
-                    }
-                    .sortedByDescending { it.createdAt }
+                list.sortedByDescending { it.createdAt }
             }
         }
 
         override suspend fun upsert(card: SavedCardEntity): Long {
+            upsertCallCount++
+            onUpsert?.invoke()
             if (card.id == 0L) {
                 val inserted = card.copy(id = nextId++)
                 cards.add(inserted)

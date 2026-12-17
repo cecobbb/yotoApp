@@ -1,13 +1,24 @@
 package com.yotomaker.app.data.vault
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 class VaultRepository(
     private val dao: SavedCardDao,
     private val backupCodec: VaultBackupCodec,
 ) {
     fun observeCards(query: String): Flow<List<SavedCardEntity>> {
-        return dao.observeCards(query.trim())
+        val trimmed = query.trim()
+        return dao.observeAll().map { list ->
+            if (trimmed.isEmpty()) {
+                list
+            } else {
+                list.filter {
+                    it.title.contains(trimmed, ignoreCase = true) ||
+                        it.cardId.contains(trimmed, ignoreCase = true)
+                }
+            }
+        }
     }
 
     suspend fun saveOrUpdateCard(card: SavedCardEntity): Long {

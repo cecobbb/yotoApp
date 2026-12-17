@@ -6,12 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.yotomaker.app.AppContainer
 import com.yotomaker.app.data.vault.SavedCardEntity
 import com.yotomaker.app.data.vault.VaultRepository
+import com.yotomaker.app.nfc.BridgeCardProtectionException
 import com.yotomaker.app.nfc.CardWriter
 import com.yotomaker.app.nfc.ChipInspectionResult
 import com.yotomaker.app.nfc.NfcTagSource
 import com.yotomaker.app.nfc.NfcTagTransport
 import com.yotomaker.app.ui.clone.CloneViewModel
 import java.io.Closeable
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -159,6 +161,8 @@ class VaultViewModel(
                 runCatching {
                     val json = vaultRepository.exportBackupJson()
                     writeContent(json).getOrThrow()
+                }.onFailure { error ->
+                    if (error is CancellationException) throw error
                 }
             }
             if (result.isSuccess) {
@@ -257,9 +261,10 @@ class VaultViewModel(
                 )
             }
         } else {
-            val errorMessage = writeResult.exceptionOrNull()?.message
+            val error = writeResult.exceptionOrNull()
+            val errorMessage = error?.message
                 ?: "Неуспешен запис върху NFC картата."
-            val isBlocked = errorMessage.contains("Забранен запис")
+            val isBlocked = error is BridgeCardProtectionException
             _uiState.update { state ->
                 state.copy(
                     activeWriteModal = state.activeWriteModal?.copy(

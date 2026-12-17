@@ -45,7 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -103,12 +103,11 @@ fun YotoNavHost(
     }
 
     val context = LocalContext.current
-    val lifecycleOwner = context as? LifecycleOwner
+    val lifecycleOwner = LocalLifecycleOwner.current
     val nfcAvailable = container.nfcReaderController.nfcAvailable
     var nfcEnabled by remember { mutableStateOf(container.nfcReaderController.nfcEnabled) }
 
     DisposableEffect(lifecycleOwner, container) {
-        if (lifecycleOwner == null) return@DisposableEffect onDispose {}
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 nfcEnabled = container.nfcReaderController.nfcEnabled
@@ -246,7 +245,7 @@ private fun YotoBottomNavigationBar(navController: NavHostController) {
                 icon = {
                     Icon(
                         imageVector = tab.icon(),
-                        contentDescription = tab.label,
+                        contentDescription = null,
                     )
                 },
                 label = {

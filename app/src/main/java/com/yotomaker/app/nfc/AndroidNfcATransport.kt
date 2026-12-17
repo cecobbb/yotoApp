@@ -22,11 +22,15 @@ class AndroidNfcATransport(
         get() = nfcA.sak
 
     override fun transceive(command: ByteArray): ByteArray {
-        if (!nfcA.isConnected) {
-            nfcA.connect()
-            nfcA.timeout = DEFAULT_TIMEOUT_MS
+        return try {
+            if (!nfcA.isConnected) {
+                nfcA.connect()
+                nfcA.timeout = DEFAULT_TIMEOUT_MS
+            }
+            nfcA.transceive(command)
+        } catch (e: SecurityException) {
+            throw IOException("NFC тагът вече не е валиден или връзката е изгубена.", e)
         }
-        return nfcA.transceive(command)
     }
 
     override fun close() {
@@ -35,6 +39,7 @@ class AndroidNfcATransport(
                 nfcA.close()
             }
         } catch (_: IOException) {
+        } catch (_: SecurityException) {
         }
     }
 

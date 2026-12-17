@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 data class VaultBackupEnvelope(
-    val schemaVersion: Int = VaultBackupCodec.SCHEMA_VERSION,
+    val schemaVersion: Int? = null,
     val exportedAt: Long,
     val cards: List<VaultBackupCard>,
 )
@@ -50,12 +50,8 @@ class VaultBackupCodec(
         }
         return try {
             val envelope = jsonFormat.decodeFromString<VaultBackupEnvelope>(json)
-            if (envelope.schemaVersion != SCHEMA_VERSION) {
-                return Result.failure(
-                    IllegalArgumentException(
-                        "Unsupported backup schemaVersion: ${envelope.schemaVersion} (expected $SCHEMA_VERSION).",
-                    ),
-                )
+            require(envelope.schemaVersion == SCHEMA_VERSION) {
+                "Липсваща или неподдържана версия на архива: ${envelope.schemaVersion}"
             }
             Result.success(envelope.cards.map { it.toEntity() })
         } catch (e: CancellationException) {

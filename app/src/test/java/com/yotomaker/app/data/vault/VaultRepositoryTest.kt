@@ -178,21 +178,84 @@ class VaultRepositoryTest {
         assertNull(afterDelete.firstOrNull { it.id == morningId })
     }
 
+    @Test
+    fun `observeCards matches Bulgarian Cyrillic case-insensitively and treats percent literally`() = runTest {
+        val dao = FakeSavedCardDao()
+        val repository = VaultRepository(
+            dao = dao,
+            backupCodec = VaultBackupCodec(clock = { 1_700_000_000_000L }),
+        )
+
+        repository.saveOrUpdateCard(
+            SavedCardEntity(
+                title = "Приказки за лека нощ",
+                cardId = "bg001",
+                yotoUri = "https://yoto.io/bg001",
+                createdAt = 100L,
+            ),
+        )
+        repository.saveOrUpdateCard(
+            SavedCardEntity(
+                title = "100% Мечо Пух",
+                cardId = "bg002",
+                yotoUri = "https://yoto.io/bg002",
+                createdAt = 200L,
+            ),
+        )
+        repository.saveOrUpdateCard(
+            SavedCardEntity(
+                title = "1000 песни за деца",
+                cardId = "bg003",
+                yotoUri = "https://yoto.io/bg003",
+                createdAt = 300L,
+            ),
+        )
+
+        val cyrillicMatches = repository.observeCards("ПРИКАЗКИ").first()
+        assertEquals(listOf("Приказки за лека нощ"), cyrillicMatches.map { it.title })
+
+        val literalPercentMatches = repository.observeCards("100%").first()
+        assertEquals(listOf("100% Мечо Пух"), literalPercentMatches.map { it.title })
+    }
+
+    @Test
+    fun `saveOrUpdateCard updates existing row and preserves positive id when upsert returns -1`() = runTest {
+        val dao = FakeSavedCardDao()
+        val repository = VaultRepository(
+            dao = dao,
+            backupCodec = VaultBackupCodec(clock = { 1_700_000_000_000L }),
+        )
+
+        val insertedId = repository.saveOrUpdateCard(
+            SavedCardEntity(
+                title = "Първо заглавие",
+                cardId = "7IgEA",
+                yotoUri = "https://yoto.io/7IgEA",
+                createdAt = 100L,
+            ),
+        )
+        assertTrue(insertedId > 0L)
+
+        val original = repository.observeCards("").first().single()
+        val updatedId = repository.saveOrUpdateCard(
+            original.copy(title = "Обновено заглавие", notes = "Нова бележка"),
+        )
+
+        assertEquals(insertedId, updatedId)
+        val stored = repository.observeCards("").first()
+        assertEquals(1, stored.size)
+        assertEquals("Обновено заглавие", stored.single().title)
+        assertEquals("Нова бележка", stored.single().notes)
+    }
+
     private class FakeSavedCardDao : SavedCardDao {
         private val cards = mutableListOf<SavedCardEntity>()
         private val cardsFlow = MutableStateFlow<List<SavedCardEntity>>(emptyList())
         private var nextId = 1L
 
-        override fun observeCards(query: String): Flow<List<SavedCardEntity>> {
+        override fun observeAll(): Flow<List<SavedCardEntity>> {
             return cardsFlow.map { list ->
-                val trimmed = query.trim()
-                list
-                    .filter { card ->
-                        trimmed.isEmpty() ||
-                            card.title.contains(trimmed, ignoreCase = true) ||
-                            card.cardId.contains(trimmed, ignoreCase = true)
-                    }
-                    .sortedByDescending { it.createdAt }
+                list.sortedByDescending { it.createdAt }
             }
         }
 

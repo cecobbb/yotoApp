@@ -205,10 +205,17 @@ class YotoNdefCodec {
             )
         }
 
-        val uriBody = bytes48.decodeToString(
-            startIndex = payloadOffset + 1,
-            endIndex = payloadOffset + payloadLength,
-        )
+        val bodyStart = payloadOffset + 1
+        val payloadEnd = payloadOffset + payloadLength
+        val uriBody = try {
+            bytes48.decodeToString(
+                startIndex = bodyStart,
+                endIndex = payloadEnd,
+                throwOnInvalidSequence = true,
+            )
+        } catch (e: CharacterCodingException) {
+            return Result.failure(IllegalArgumentException("Невалидни UTF-8 данни в NDEF записа.", e))
+        }
         return Result.success(prefix + uriBody)
     }
 
@@ -224,6 +231,14 @@ class YotoNdefCodec {
             return Result.failure(
                 IllegalArgumentException(
                     "Невалидна URL схема (${parsed.scheme ?: "<липсва>"}). Очаквана https или http.",
+                ),
+            )
+        }
+
+        if (parsed.userInfo != null || parsed.port != -1 || parsed.fragment != null) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "Невалиден Yoto URL формат (не се допускат userInfo, порт или фрагмент).",
                 ),
             )
         }

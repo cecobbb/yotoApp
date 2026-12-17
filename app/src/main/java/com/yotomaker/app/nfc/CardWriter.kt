@@ -1,6 +1,9 @@
 package com.yotomaker.app.nfc
 
 import java.io.IOException
+import java.util.Locale
+
+class BridgeCardProtectionException(message: String) : IllegalStateException(message)
 
 /**
  * Coordinates safe reading and writing of Yoto NDEF cards on 48-byte MIFARE Ultralight EV1
@@ -29,20 +32,20 @@ class CardWriter(
         blockedSourceUid: String?,
     ): Result<ChipInspectionResult> {
         val inspection = inspector.inspect(transport)
-        if (inspection.compatibility != ChipCompatibility.COMPATIBLE_MF0UL11) {
+
+        val normalizedBlockedUid = blockedSourceUid?.let(::normalizeUid)?.takeIf { it.isNotEmpty() }
+        if (normalizedBlockedUid != null && normalizeUid(inspection.uidHex) == normalizedBlockedUid) {
             return Result.failure(
-                IllegalStateException(
-                    "Несъвместим NFC чип: ${inspection.chipLabel}. Изисква се MIFARE Ultralight EV1 (MF0UL11, 48B).",
+                BridgeCardProtectionException(
+                    "Забранен запис: целевата карта (${inspection.uidHex}) е същата като оригиналната карта-мост. Поставете празна резервна карта.",
                 ),
             )
         }
 
-        if (!blockedSourceUid.isNullOrBlank() &&
-            inspection.uidHex.equals(blockedSourceUid.trim(), ignoreCase = true)
-        ) {
+        if (inspection.compatibility != ChipCompatibility.COMPATIBLE_MF0UL11) {
             return Result.failure(
                 IllegalStateException(
-                    "Забранен запис: целевата карта (${inspection.uidHex}) е същата като оригиналната карта-мост. Поставете празна резервна карта.",
+                    "Несъвместим NFC чип: ${inspection.chipLabel}. Изисква се MIFARE Ultralight EV1 (MF0UL11, 48B).",
                 ),
             )
         }
@@ -140,6 +143,9 @@ class CardWriter(
         }
         return Result.success(buffer)
     }
+
+    private fun normalizeUid(uid: String): String =
+        uid.replace(":", "").replace("-", "").replace(" ", "").trim().uppercase(Locale.US)
 
     companion object {
         private const val CMD_READ: Byte = 0x30

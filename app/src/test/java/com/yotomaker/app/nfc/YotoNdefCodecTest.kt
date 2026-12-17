@@ -111,6 +111,88 @@ class YotoNdefCodecTest {
         assertTrue(codec.decodeFromUserMemory(tooLong).isFailure)
     }
 
+    @Test
+    fun `decodeFromUserMemory fails cleanly on invalid UTF-8 sequence in NDEF payload`() {
+        val bodyBytes = "yoto.io/".encodeToByteArray() + byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x80.toByte())
+        val payloadLen = 1 + bodyBytes.size
+        val ndefLen = 4 + payloadLen
+        val raw = ByteArray(48)
+        raw[0] = 0x03
+        raw[1] = ndefLen.toByte()
+        raw[2] = 0xD1.toByte()
+        raw[3] = 0x01
+        raw[4] = payloadLen.toByte()
+        raw[5] = 0x55
+        raw[6] = 0x04
+        bodyBytes.copyInto(raw, destinationOffset = 7)
+        raw[7 + bodyBytes.size] = 0xFE.toByte()
+
+        val result = codec.decodeFromUserMemory(raw)
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
+    fun `encode and decode reject userInfo, explicit port, and fragment in yoto URL`() {
+        assertTrue(codec.encodeToUserMemory("https://evil.com@yoto.io/7IgEA").isFailure)
+        assertTrue(codec.encodeToUserMemory("https://yoto.io:8443/7IgEA").isFailure)
+        assertTrue(codec.encodeToUserMemory("https://yoto.io/7IgEA#frag").isFailure)
+
+        val userInfoRaw = buildRawNdefTlv48(
+            prefixCode = 0x04,
+            uriBody = "evil.com@yoto.io/7IgEA",
+        )
+        assertTrue(codec.decodeFromUserMemory(userInfoRaw).isFailure)
+
+        val portRaw = buildRawNdefTlv48(
+            prefixCode = 0x04,
+            uriBody = "yoto.io:8443/7IgEA",
+        )
+        assertTrue(codec.decodeFromUserMemory(portRaw).isFailure)
+
+        val fragmentRaw = buildRawNdefTlv48(
+            prefixCode = 0x04,
+            uriBody = "yoto.io/7IgEA#frag",
+        )
+        assertTrue(codec.decodeFromUserMemory(fragmentRaw).isFailure)
+    }
+
+    @Test
+    fun `decodeFromUserMemory decodes URI_PREFIX_NONE full URL and FLAG_IL with 1-byte ID field cleanly`() {
+        val noPrefixRaw = buildRawNdefTlv48(
+            prefixCode = 0x00,
+            uriBody = "https://yoto.io/7IgEA",
+        )
+        val noPrefixResult = codec.decodeFromUserMemory(noPrefixRaw)
+        assertTrue(noPrefixResult.isSuccess)
+        assertEquals("https://yoto.io/7IgEA", noPrefixResult.getOrThrow().uri)
+        assertEquals("7IgEA", noPrefixResult.getOrThrow().cardId)
+
+        // Build NDEF Short Record with IL=1 (header 0xD9 = MB|ME|SR|IL|TNF=1) and 1-byte ID field.
+        val bodyBytes = "yoto.io/7IgEA".encodeToByteArray()
+        val payloadLen = 1 + bodyBytes.size
+        val ndefLen = 4 + 1 + 1 + payloadLen // header+typeLen+payloadLen+idLen + type + id + payload
+        val ilRaw = ByteArray(48)
+        ilRaw[0] = 0x03
+        ilRaw[1] = ndefLen.toByte()
+        ilRaw[2] = 0xD9.toByte()
+        ilRaw[3] = 0x01 // typeLength
+        ilRaw[4] = payloadLen.toByte()
+        ilRaw[5] = 0x01 // idLength
+        ilRaw[6] = 0x55 // 'U'
+        ilRaw[7] = 0x41 // 1-byte ID ('A')
+        ilRaw[8] = 0x04 // https://
+        bodyBytes.copyInto(ilRaw, destinationOffset = 9)
+        ilRaw[2 + ndefLen] = 0xFE.toByte()
+
+        val ilResult = codec.decodeFromUserMemory(ilRaw)
+        assertTrue(ilResult.isSuccess)
+        assertEquals("https://yoto.io/7IgEA", ilResult.getOrThrow().uri)
+        assertEquals("7IgEA", ilResult.getOrThrow().cardId)
+        assertEquals(2 + ndefLen + 1, ilResult.getOrThrow().payloadByteCount)
+    }
+
     private fun buildRawNdefTlv48(
         prefixCode: Int,
         uriBody: String,

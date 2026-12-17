@@ -7,12 +7,8 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SavedCardDao {
-    @Query(
-        "SELECT * FROM saved_cards " +
-            "WHERE title LIKE '%' || :query || '%' OR cardId LIKE '%' || :query || '%' " +
-            "ORDER BY createdAt DESC",
-    )
-    fun observeCards(query: String): Flow<List<SavedCardEntity>>
+    @Query("SELECT * FROM saved_cards ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<SavedCardEntity>>
 
     @Upsert
     suspend fun upsert(card: SavedCardEntity): Long

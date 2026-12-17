@@ -81,4 +81,18 @@ class VaultBackupCodecTest {
         val zeroResult = codec.decode(zeroSchemaJson)
         assertTrue(zeroResult.isFailure)
     }
+
+    @Test
+    fun `decode fails when schemaVersion is missing`() {
+        val missingSchemaJson = """
+            {
+              "exportedAt": 1700000000000,
+              "cards": []
+            }
+        """.trimIndent()
+
+        val result = codec.decode(missingSchemaJson)
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+    }
 }

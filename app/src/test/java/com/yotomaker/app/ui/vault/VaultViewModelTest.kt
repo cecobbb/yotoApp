@@ -294,16 +294,9 @@ class VaultViewModelTest {
         private val cardsFlow = MutableStateFlow<List<SavedCardEntity>>(emptyList())
         private var nextId = 1L
 
-        override fun observeCards(query: String): Flow<List<SavedCardEntity>> {
+        override fun observeAll(): Flow<List<SavedCardEntity>> {
             return cardsFlow.map { list ->
-                val trimmed = query.trim()
-                list
-                    .filter { card ->
-                        trimmed.isEmpty() ||
-                            card.title.contains(trimmed, ignoreCase = true) ||
-                            card.cardId.contains(trimmed, ignoreCase = true)
-                    }
-                    .sortedByDescending { it.createdAt }
+                list.sortedByDescending { it.createdAt }
             }
         }
 

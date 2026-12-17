@@ -6,11 +6,13 @@ import androidx.lifecycle.viewModelScope
 import com.yotomaker.app.AppContainer
 import com.yotomaker.app.data.vault.SavedCardEntity
 import com.yotomaker.app.data.vault.VaultRepository
+import com.yotomaker.app.nfc.BridgeCardProtectionException
 import com.yotomaker.app.nfc.CardWriter
 import com.yotomaker.app.nfc.ChipInspectionResult
 import com.yotomaker.app.nfc.NfcTagSource
 import com.yotomaker.app.nfc.NfcTagTransport
 import java.io.Closeable
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +39,7 @@ data class CloneUiState(
     val payloadBytes: Int? = null,
     val prefillTitle: String? = null,
     val prefillPlaylistId: String? = null,
+    val isSavingToVault: Boolean = false,
     val savedToVault: Boolean = false,
     val targetChipInspection: ChipInspectionResult? = null,
     val errorMessage: String? = null,
@@ -87,32 +90,49 @@ class CloneViewModel(
 
     fun saveSourceToVault(title: String) {
         val current = _uiState.value
+        if (current.isSavingToVault || current.savedToVault) return
         val yotoUri = current.yotoUri ?: return
         val cardId = current.cardId ?: return
         val resolvedTitle = title.trim().ifEmpty {
             current.prefillTitle ?: "Yoto карта ($cardId)"
         }
 
+        _uiState.update { it.copy(isSavingToVault = true) }
+
         viewModelScope.launch {
-            withContext(ioDispatcher) {
-                vaultRepository.saveOrUpdateCard(
-                    SavedCardEntity(
-                        title = resolvedTitle,
-                        cardId = cardId,
-                        yotoUri = yotoUri,
-                        sourceTagUid = current.sourceTagUid,
-                        yotoPlaylistId = current.prefillPlaylistId,
-                        notes = null,
-                        createdAt = clock(),
-                        lastWrittenAt = null,
-                    ),
-                )
-            }
-            _uiState.update {
-                it.copy(
-                    savedToVault = true,
-                    statusMessage = "Картата е запазена в библиотеката.",
-                )
+            try {
+                withContext(ioDispatcher) {
+                    vaultRepository.saveOrUpdateCard(
+                        SavedCardEntity(
+                            title = resolvedTitle,
+                            cardId = cardId,
+                            yotoUri = yotoUri,
+                            sourceTagUid = current.sourceTagUid,
+                            yotoPlaylistId = current.prefillPlaylistId,
+                            notes = null,
+                            createdAt = clock(),
+                            lastWrittenAt = null,
+                        ),
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isSavingToVault = false,
+                        savedToVault = true,
+                        statusMessage = "Картата е запазена в библиотеката.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSavingToVault = false,
+                        statusMessage = e.message ?: "Грешка при запазване в библиотеката.",
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isSavingToVault = false) }
             }
         }
     }
@@ -249,7 +269,7 @@ class CloneViewModel(
             }
         }.onFailure { error ->
             val message = error.message ?: "Грешка при запис на резервната карта."
-            val isBlocked = message.contains("Забранен запис")
+            val isBlocked = error is BridgeCardProtectionException
             _uiState.update { current ->
                 current.copy(
                     step = CloneStep.ERROR,

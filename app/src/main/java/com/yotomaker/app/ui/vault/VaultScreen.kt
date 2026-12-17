@@ -70,7 +70,7 @@ fun VaultScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val context = LocalContext.current
+    val appContext = LocalContext.current.applicationContext
     var menuExpanded by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -79,7 +79,7 @@ fun VaultScreen(
         if (uri != null) {
             viewModel.exportBackup { json ->
                 runCatching {
-                    val outputStream = context.contentResolver.openOutputStream(uri)
+                    val outputStream = appContext.contentResolver.openOutputStream(uri, "wt")
                         ?: error("Не може да се отвори избраният файл за запис.")
                     outputStream.bufferedWriter().use { writer ->
                         writer.write(json)
@@ -95,7 +95,7 @@ fun VaultScreen(
         if (uri != null) {
             viewModel.importBackup {
                 runCatching {
-                    val inputStream = context.contentResolver.openInputStream(uri)
+                    val inputStream = appContext.contentResolver.openInputStream(uri)
                         ?: error("Не може да се прочете избраният JSON файл.")
                     inputStream.bufferedReader().use { reader ->
                         reader.readText()
