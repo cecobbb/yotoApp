@@ -7,7 +7,9 @@ import com.yotomaker.app.auth.YotoAuthManager
 import com.yotomaker.app.data.vault.VaultBackupCodec
 import com.yotomaker.app.data.vault.VaultRepository
 import com.yotomaker.app.data.vault.YotoDatabase
+import com.yotomaker.app.media.AudioTranscoder
 import com.yotomaker.app.media.LocalAudioInspector
+import com.yotomaker.app.media.Media3AudioTranscoder
 import com.yotomaker.app.media.PlaylistLimitValidator
 import com.yotomaker.app.media.VoiceRecorderManager
 import com.yotomaker.app.nfc.CardWriter
@@ -63,6 +65,7 @@ class AppContainer(context: Context) {
 
     val playlistLimitValidator: PlaylistLimitValidator = PlaylistLimitValidator()
     val localAudioInspector: LocalAudioInspector = LocalAudioInspector(appContext, playlistLimitValidator)
+    val audioTranscoder: AudioTranscoder = Media3AudioTranscoder(appContext)
     val voiceRecorderManager: VoiceRecorderManager = VoiceRecorderManager(appContext)
     val podcastRepository: PodcastRepository = PodcastRepository(
         dao = database.podcastFeedDao(),

@@ -182,6 +182,7 @@ class LocalAudioInspector(
         "ogg" -> "audio/ogg"
         "wav" -> "audio/wav"
         "flac" -> "audio/flac"
+        "webm" -> "audio/webm"
         else -> fallback.ifBlank { "audio/mpeg" }
     }
 

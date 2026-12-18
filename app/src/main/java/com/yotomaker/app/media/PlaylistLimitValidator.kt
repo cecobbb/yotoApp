@@ -26,6 +26,7 @@ class PlaylistLimitValidator {
             raw == "ogg" || raw == "oga" || raw == "audio/ogg" || raw == "application/ogg" -> "ogg"
             raw == "wav" || raw == "audio/wav" || raw == "audio/x-wav" || raw == "audio/vnd.wave" -> "wav"
             raw == "flac" || raw == "audio/flac" || raw == "audio/x-flac" -> "flac"
+            raw == "webm" || raw == "audio/webm" -> "webm"
             raw.startsWith("audio/") -> raw.removePrefix("audio/")
             else -> {
                 val pathOnly = raw.substringBefore('?')
@@ -44,7 +45,7 @@ class PlaylistLimitValidator {
             return Result.failure(
                 IllegalArgumentException(
                     "Форматът „${format.ifBlank { "неизвестен" }}“ не се поддържа директно. " +
-                        "Във v1 Yoto приема .mp3, .m4a, .aac, .opus, .ogg, .wav и .flac — моля, конвертирайте файла предварително.",
+                        "Приемаме .mp3, .m4a, .aac, .opus, .ogg, .wav, .flac и .webm.",
                 ),
             )
         }
@@ -173,6 +174,7 @@ class PlaylistLimitValidator {
         const val MAX_TRACK_DURATION_SEC = 3600
         const val MAX_TRACK_SIZE_BYTES = 100L * 1024L * 1024L
         const val MAX_TOTAL_SIZE_BYTES = 500L * 1024L * 1024L
-        val SUPPORTED_FORMATS = setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")
+        val DIRECT_YOTO_UPLOAD_FORMATS = setOf("mp3", "m4a", "aac")
+        val SUPPORTED_FORMATS = setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac", "webm")
     }
 }

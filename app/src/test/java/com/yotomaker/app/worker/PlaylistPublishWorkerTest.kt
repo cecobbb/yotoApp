@@ -322,4 +322,50 @@ class PlaylistPublishWorkerTest {
         assertEquals("edit42", api.lastPostedPayload?.cardId)
         assertEquals("edit42", store.draft.publishedCardId)
     }
+
+    @Test
+    fun `execute uploads converted m4a with audio mp4 content type for opus track and cleans temp file`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200))
+        val convertedTemp = File.createTempFile("conv_tmp_", ".m4a").apply { writeBytes(byteArrayOf(5, 6, 7, 8)) }
+
+        val draft = PlaylistDraftEntity(title = "Opus приказка")
+        val tracks = listOf(
+            TrackDraftEntity(
+                id = 9,
+                position = 0,
+                title = "Горска приказка",
+                sourceType = TrackSourceType.LOCAL_FILE,
+                localUriOrPath = "/tmp/fake.opus",
+                mimeType = "audio/opus",
+            ),
+        )
+        val store = FakeDraftStore(draft, tracks)
+        val api = FakeYotoApi(server.url("/signed").toString(), returnedCardId = "opus9")
+
+        val progressMessages = mutableListOf<String>()
+        val executor = PublishPipelineExecutor(
+            draftStore = store,
+            api = api,
+            audioBinaryUploader = AudioBinaryUploader(OkHttpClient()),
+            transcodePoller = YotoTranscodePoller(api, backoffDelaysMs = listOf(1L), sleeper = {}),
+            sourceResolver = FakeSourceResolver(
+                localFileProvider = {
+                    ResolvedAudioFile(
+                        file = convertedTemp,
+                        contentType = "audio/mp4",
+                        durationSec = 120,
+                        deleteWhenDone = true,
+                    )
+                },
+            ),
+        )
+
+        val result = executor.execute { _, _, msg -> progressMessages += msg }
+
+        assertTrue(result is PublishResult.Success)
+        assertTrue(progressMessages.any { it.contains("Конвертиране") })
+        val putRequest = server.takeRequest()
+        assertTrue(putRequest.getHeader("Content-Type").orEmpty().startsWith("audio/mp4"))
+        assertFalse(convertedTemp.exists())
+    }
 }

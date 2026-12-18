@@ -19,6 +19,7 @@ import com.yotomaker.app.data.cloud.TrackDraftEntity
 import com.yotomaker.app.data.cloud.TrackSourceType
 import com.yotomaker.app.data.cloud.TrackUploadStatus
 import com.yotomaker.app.data.cloud.YotoContentMapper
+import com.yotomaker.app.media.AudioTranscoder
 import com.yotomaker.app.media.LocalAudioInspector
 import com.yotomaker.app.media.PlaylistLimitValidator
 import com.yotomaker.app.network.AudioBinaryUploader
@@ -65,33 +66,74 @@ class AndroidAudioSourceResolver(
     private val plainHttpClient: OkHttpClient,
     private val localAudioInspector: LocalAudioInspector,
     private val validator: PlaylistLimitValidator = PlaylistLimitValidator(),
+    private val audioTranscoder: AudioTranscoder? = null,
 ) : AudioSourceResolver {
 
     private val appContext = context.applicationContext ?: context
 
     override suspend fun resolveLocalOrRecording(track: TrackDraftEntity): Result<ResolvedAudioFile> =
-        runCatching {
+        try {
             val raw = requireNotNull(track.localUriOrPath?.takeIf { it.isNotBlank() }) {
                 "Липсва локален файл за трак „${track.title}“."
             }
+            val sourceFile: File
+            val sourceFormat: String
+            val sourceMime: String
+            val sourceDuration: Int?
+            val deleteSourceAfter: Boolean
+
             if (raw.startsWith("content://")) {
                 val imported = localAudioInspector.importUri(Uri.parse(raw)).getOrThrow()
-                ResolvedAudioFile(
-                    file = imported.file,
-                    contentType = imported.metadata.mimeType,
-                    durationSec = imported.metadata.durationSec,
-                    deleteWhenDone = true,
-                )
+                sourceFile = imported.file
+                sourceFormat = imported.metadata.format
+                sourceMime = imported.metadata.mimeType
+                sourceDuration = imported.metadata.durationSec
+                deleteSourceAfter = true
             } else {
                 val file = File(raw)
                 val meta = localAudioInspector.inspectFile(file, track.title).getOrThrow()
-                ResolvedAudioFile(
-                    file = file,
-                    contentType = meta.mimeType,
-                    durationSec = meta.durationSec ?: track.durationSec,
-                    deleteWhenDone = false,
+                sourceFile = file
+                sourceFormat = meta.format
+                sourceMime = meta.mimeType
+                sourceDuration = meta.durationSec ?: track.durationSec
+                deleteSourceAfter = false
+            }
+
+            if (sourceFormat !in PlaylistLimitValidator.DIRECT_YOTO_UPLOAD_FORMATS && audioTranscoder != null) {
+                val convertedFile = File(appContext.cacheDir, "conv_tmp_${track.id}.m4a")
+                try {
+                    val m4aFile = audioTranscoder.transcodeToM4a(sourceFile, convertedFile).getOrThrow()
+                    val m4aMeta = localAudioInspector.inspectFile(m4aFile, track.title).getOrThrow()
+                    Result.success(
+                        ResolvedAudioFile(
+                            file = m4aFile,
+                            contentType = "audio/mp4",
+                            durationSec = m4aMeta.durationSec ?: sourceDuration,
+                            deleteWhenDone = true,
+                        ),
+                    )
+                } catch (t: Throwable) {
+                    convertedFile.delete()
+                    throw t
+                } finally {
+                    if (deleteSourceAfter) {
+                        sourceFile.delete()
+                    }
+                }
+            } else {
+                Result.success(
+                    ResolvedAudioFile(
+                        file = sourceFile,
+                        contentType = sourceMime,
+                        durationSec = sourceDuration,
+                        deleteWhenDone = deleteSourceAfter,
+                    ),
                 )
             }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
 
     override suspend fun downloadRssEpisode(track: TrackDraftEntity): Result<ResolvedAudioFile> =
@@ -218,6 +260,12 @@ class PublishPipelineExecutor(
 
                     resolvedAudio = sourceResolver.downloadRssEpisode(track).getOrThrow()
                 } else {
+                    val trackFormat = validator.normalizeSupportedFormat(
+                        track.transcodedFormat ?: track.mimeType ?: track.localUriOrPath,
+                    )
+                    if (trackFormat != null && trackFormat !in PlaylistLimitValidator.DIRECT_YOTO_UPLOAD_FORMATS) {
+                        onProgress(index, totalCount, "Конвертиране ${index + 1}/$totalCount: ${track.title}")
+                    }
                     resolvedAudio = sourceResolver.resolveLocalOrRecording(track).getOrThrow()
                 }
 
@@ -374,6 +422,7 @@ class PlaylistPublishWorker(
                 plainHttpClient = container.plainHttpClient,
                 localAudioInspector = container.localAudioInspector,
                 validator = container.playlistLimitValidator,
+                audioTranscoder = container.audioTranscoder,
             ),
             validator = container.playlistLimitValidator,
         )

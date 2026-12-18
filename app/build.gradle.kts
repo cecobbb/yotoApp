@@ -74,6 +74,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.security.crypto)
+    implementation(libs.androidx.media3.common)
+    implementation(libs.androidx.media3.transformer)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 
