@@ -270,7 +270,12 @@ class PublishPipelineExecutor(
                 workingTracks[index] = track
                 onProgress(index, totalCount, "Обработка ${index + 1}/$totalCount: ${track.title}")
 
-                val transcoded = transcodePoller.awaitTranscoded(uploadEnvelope.upload.uploadId).getOrThrow()
+                val transcoded = transcodePoller.awaitTranscoded(
+                    uploadId = uploadEnvelope.upload.uploadId,
+                    onWaiting = { elapsedSec ->
+                        onProgress(index, totalCount, "Обработка ${index + 1}/$totalCount (${elapsedSec}с): ${track.title}")
+                    },
+                ).getOrThrow()
                 val sha256 = requireNotNull(transcoded.transcodedSha256?.takeIf { it.isNotBlank() }) {
                     "Yoto не върна валиден SHA-256 след транскодиране."
                 }

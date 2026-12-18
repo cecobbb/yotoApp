@@ -124,6 +124,7 @@ class LocalAudioInspector(
         ImportedLocalAudio(
             file = destFile,
             metadata = metadata.copy(
+                mimeType = formatToMime(metadata.format, metadata.mimeType, destFile),
                 durationSec = finalDuration,
                 fileSizeBytes = copiedBytes,
             ),
@@ -141,7 +142,7 @@ class LocalAudioInspector(
         LocalAudioMetadata(
             title = customTitle?.trim()?.takeIf { it.isNotEmpty() } ?: file.nameWithoutExtension,
             format = format,
-            mimeType = formatToMime(format, ""),
+            mimeType = formatToMime(format, "", file),
             durationSec = durationSec,
             fileSizeBytes = sizeBytes,
         )
@@ -173,16 +174,27 @@ class LocalAudioInspector(
         }
     }
 
-    private fun formatToMime(format: String, fallback: String): String = when (format) {
+    private fun formatToMime(format: String, fallback: String, file: File? = null): String = when (format) {
         "mp3" -> "audio/mpeg"
         "m4a" -> "audio/mp4"
         "aac" -> "audio/aac"
-        "opus" -> "audio/opus"
+        "opus" -> if (file != null && hasOggContainerHeader(file)) "audio/ogg" else "audio/opus"
         "ogg" -> "audio/ogg"
         "wav" -> "audio/wav"
         "flac" -> "audio/flac"
         else -> fallback.ifBlank { "audio/mpeg" }
     }
+
+    private fun hasOggContainerHeader(file: File): Boolean = runCatching {
+        file.inputStream().use { stream ->
+            val header = ByteArray(4)
+            stream.read(header) == 4 &&
+                header[0] == 'O'.code.toByte() &&
+                header[1] == 'g'.code.toByte() &&
+                header[2] == 'g'.code.toByte() &&
+                header[3] == 'S'.code.toByte()
+        }
+    }.getOrDefault(false)
 
     companion object {
         private const val IMPORTS_DIR_NAME = "shared_imports"

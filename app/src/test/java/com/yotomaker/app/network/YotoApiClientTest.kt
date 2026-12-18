@@ -177,4 +177,60 @@ class YotoApiClientTest {
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("времето"))
     }
+
+    @Test
+    fun `YotoTranscodePoller parses integer channels and retries transient 404`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"transcode":{"transcodedSha256":"shaIntChannels","transcodedInfo":{"duration":1800.0,"fileSize":123456,"channels":2,"format":"opus"}}}"""),
+        )
+        val api = YotoApiClientFactory.createYotoApiService(
+            authenticatedClient = YotoApiClientFactory.createAuthenticatedClient(FakeTokenProvider()),
+            baseUrl = server.url("/").toString(),
+        )
+
+        var now = 0L
+        val poller = YotoTranscodePoller(
+            api = api,
+            backoffDelaysMs = listOf(10L),
+            clock = { now },
+            sleeper = { now += it },
+        )
+
+        val result = poller.awaitTranscoded("up-int", timeoutMs = 1_000L)
+
+        assertTrue(result.isSuccess)
+        val info = result.getOrThrow()
+        assertEquals("shaIntChannels", info.transcodedSha256)
+        assertEquals("opus", info.resolvedFormat())
+        assertEquals("2", info.transcodedInfo?.channels?.content)
+    }
+
+    @Test
+    fun `YotoTranscodePoller fails immediately when Yoto reports failed status or error`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"transcode":{"status":"failed","error":"Unsupported codec"}}"""),
+        )
+        val api = YotoApiClientFactory.createYotoApiService(
+            authenticatedClient = YotoApiClientFactory.createAuthenticatedClient(FakeTokenProvider()),
+            baseUrl = server.url("/").toString(),
+        )
+
+        val poller = YotoTranscodePoller(
+            api = api,
+            backoffDelaysMs = listOf(10L),
+            clock = { 0L },
+            sleeper = {},
+        )
+
+        val result = poller.awaitTranscoded("up-err", timeoutMs = 10_000L)
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("Unsupported codec"))
+        assertEquals(1, server.requestCount)
+    }
 }
